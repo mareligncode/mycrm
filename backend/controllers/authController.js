@@ -315,19 +315,63 @@ export const login = async (req, res, next) => {
 
     res.status(200).json({
       success: true,
-      data: {
-        _id: user._id,
-        firstName: user.firstName,
-        lastName: user.lastName,
-        email: user.email,
-        role: user.role,
-        department: user.department,
-        permissions: user.permissions,
-        avatar: user.avatar,
-        telegram: user.telegram,
-        token,
-      },
+      data: formatAuthUser(user, token),
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Super Admin login for /marelign/admin/manage
+// @route   POST /api/auth/super-admin-login
+// @access  Public
+export const superAdminLogin = async (req, res, next) => {
+  try {
+    const { email, password } = req.body;
+    if (!email?.trim() || !password) {
+      return res.status(400).json({ success: false, message: "Please provide email and password" });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await User.findOne({ email: normalizedEmail }).select("+password");
+
+    if (!user) {
+      return res.status(401).json({ success: false, message: "Invalid credentials" });
+    }
+
+    if (!user.password) {
+      return res.status(400).json({
+        success: false,
+        message: "This account uses Google Sign-In. Please click Continue with Google below.",
+      });
+    }
+
+    const isMatch = await user.matchPassword(password);
+    if (!isMatch) {
+      return res.status(401).json({ success: false, message: "Invalid credentials" });
+    }
+
+    if (user.status !== "active") {
+      return res.status(403).json({
+        success: false,
+        message: `Your account is ${user.status}. Please contact an administrator.`,
+      });
+    }
+
+    await applySuperAdminAllowlist(user);
+
+    if (user.role !== "super_admin") {
+      return res.status(403).json({
+        success: false,
+        message: "Access denied. This email does not have Super Admin privileges.",
+      });
+    }
+
+    user.lastLogin = new Date();
+    await user.save({ validateBeforeSave: false });
+
+    const token = generateToken(user._id);
+    res.status(200).json({ success: true, data: formatAuthUser(user, token) });
   } catch (error) {
     next(error);
   }

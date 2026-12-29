@@ -53,6 +53,19 @@ export const AuthProvider = ({ children }) => {
     throw new Error(res.message || 'Login failed');
   };
 
+  const superAdminLogin = async (email, password) => {
+    const res = await authApi.superAdminLogin({ email, password });
+    if (res.success && res.data) {
+      const { token: newToken, ...userData } = res.data;
+      setToken(newToken);
+      setUser(userData);
+      localStorage.setItem('crm_token', newToken);
+      localStorage.setItem('crm_user', JSON.stringify(userData));
+      return res.data;
+    }
+    throw new Error(res.message || 'Super Admin login failed');
+  };
+
   const register = async (formData) => {
     const res = await authApi.register(formData);
     if (res.success && res.data) {
@@ -121,6 +134,7 @@ export const AuthProvider = ({ children }) => {
         loading,
         isAuthenticated: !!token && !!user,
         login,
+        superAdminLogin,
         register,
         loginWithGoogle,
         registerAdmin,

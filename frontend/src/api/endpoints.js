@@ -2,6 +2,7 @@ import { api } from './client.js';
 
 export const authApi = {
   login: (credentials) => api.post('/auth/login', credentials),
+  superAdminLogin: (credentials) => api.post('/auth/super-admin-login', credentials),
   register: (data) => api.post('/auth/register', data),
   registerAdmin: (data) => api.post('/auth/register-admin', data),
   googleAuth: (data) => api.post('/auth/google', data),

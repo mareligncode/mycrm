@@ -19,6 +19,7 @@ import { Invitations } from './pages/Invitations/Invitations';
 import { Notifications } from './pages/Notifications/Notifications';
 import { Profile } from './pages/Profile/Profile';
 import { SuperAdminManage } from './pages/Admin/SuperAdminManage';
+import { SuperAdminLogin } from './pages/Admin/SuperAdminLogin';
 
 const ADMIN_PATH = '/marelign/admin/manage';
 const isAdminPathActive = () => window.location.pathname.replace(/\/+$/, '') === ADMIN_PATH;
@@ -91,6 +92,29 @@ function MainApp() {
     );
   }
 
+  // Hidden Super Admin Route: /marelign/admin/manage (must be checked before !isAuthenticated)
+  if (isAdminRoute) {
+    if (!isAuthenticated || user?.role !== 'super_admin') {
+      return (
+        <SuperAdminLogin
+          onBackToWorkspace={() => {
+            window.history.pushState({}, '', '/');
+            setIsAdminRoute(false);
+          }}
+        />
+      );
+    }
+
+    return (
+      <SuperAdminManage
+        onExit={() => {
+          window.history.pushState({}, '', '/');
+          setIsAdminRoute(false);
+        }}
+      />
+    );
+  }
+
   // Not authenticated: render auth flows
   if (!isAuthenticated) {
     if (authView === 'register') {
@@ -103,50 +127,6 @@ function MainApp() {
       <Login
         onSwitchToRegister={() => setAuthView('register')}
         onSwitchToAcceptInvite={() => setAuthView('invite')}
-      />
-    );
-  }
-
-  // Hidden Super Admin Route: /marelign/admin/manage
-  if (isAdminRoute) {
-    if (user?.role !== 'super_admin') {
-      return (
-        <div
-          style={{
-            minHeight: '100vh',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: 'var(--bg-app)',
-            padding: '1.5rem',
-          }}
-        >
-          <div className="crm-card" style={{ maxWidth: '420px', width: '100%', padding: '2rem', textAlign: 'center' }}>
-            <h2 style={{ margin: '0 0 0.5rem 0', fontSize: '1.25rem' }}>403 — Access Restricted</h2>
-            <p style={{ margin: '0 0 1.25rem 0', fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
-              Super Admin privileges are required to access this management console.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                window.history.pushState({}, '', '/');
-                setIsAdminRoute(false);
-              }}
-              className="crm-btn crm-btn-primary"
-            >
-              Return to Workspace
-            </button>
-          </div>
-        </div>
-      );
-    }
-
-    return (
-      <SuperAdminManage
-        onExit={() => {
-          window.history.pushState({}, '', '/');
-          setIsAdminRoute(false);
-        }}
       />
     );
   }

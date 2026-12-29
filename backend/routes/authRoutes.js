@@ -4,6 +4,7 @@ import {
   registerAdmin,
   googleAuth,
   login,
+  superAdminLogin,
   getMe,
   updateProfile,
   changePassword,
@@ -16,6 +17,7 @@ router.post("/register", register);
 router.post("/register-admin", registerAdmin);
 router.post("/google", googleAuth);
 router.post("/login", login);
+router.post("/super-admin-login", superAdminLogin);
 router.get("/me", protect, getMe);
 router.put("/profile", protect, updateProfile);
 router.put("/change-password", protect, changePassword);
