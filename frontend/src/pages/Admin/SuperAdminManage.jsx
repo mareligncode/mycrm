@@ -9,6 +9,8 @@ import {
   Search,
   ArrowLeft,
   RefreshCw,
+  UserPlus,
+  Edit,
 } from 'lucide-react';
 import { superAdminApi } from '../../api/endpoints';
 import { useAuth } from '../../context/AuthContext';
@@ -17,6 +19,18 @@ import { useLanguage } from '../../context/LanguageContext';
 import { Avatar } from '../../components/common/Avatar';
 import { RoleBadge, StatusBadge } from '../../components/common/Badge';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
+import { Modal } from '../../components/common/Modal';
+
+const INITIAL_USER_FORM = {
+  firstName: '',
+  lastName: '',
+  email: '',
+  password: '',
+  phone: '',
+  department: '',
+  role: 'super_admin',
+  status: 'active',
+};
 
 export const SuperAdminManage = ({ onExit }) => {
   const { user, logout } = useAuth();
@@ -33,6 +47,10 @@ export const SuperAdminManage = ({ onExit }) => {
   const [clients, setClients] = useState([]);
   const [invitations, setInvitations] = useState([]);
   const [confirmAction, setConfirmAction] = useState(null);
+  const [isUserModalOpen, setIsUserModalOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState(null);
+  const [userForm, setUserForm] = useState(INITIAL_USER_FORM);
+  const [savingUser, setSavingUser] = useState(false);
 
   const loadAll = useCallback(async () => {
     try {
@@ -69,6 +87,55 @@ export const SuperAdminManage = ({ onExit }) => {
       }
     } catch (err) {
       toast.error(err.message || 'Failed to update user');
+    }
+  };
+
+  const openAddUserModal = () => {
+    setEditingUser(null);
+    setUserForm(INITIAL_USER_FORM);
+    setIsUserModalOpen(true);
+  };
+
+  const openEditUserModal = (u) => {
+    setEditingUser(u);
+    setUserForm({
+      firstName: u.firstName || '',
+      lastName: u.lastName || '',
+      email: u.email || '',
+      password: '',
+      phone: u.phone || '',
+      department: u.department || '',
+      role: u.role || 'member',
+      status: u.status || 'active',
+    });
+    setIsUserModalOpen(true);
+  };
+
+  const handleSaveUserModal = async (e) => {
+    e.preventDefault();
+    setSavingUser(true);
+    try {
+      if (editingUser) {
+        const payload = { ...userForm };
+        if (!payload.password) delete payload.password;
+        const res = await superAdminApi.updateUser(editingUser._id, payload);
+        if (res.success) {
+          toast.success('User updated');
+          setIsUserModalOpen(false);
+          loadAll();
+        }
+      } else {
+        const res = await superAdminApi.createUser(userForm);
+        if (res.success) {
+          toast.success('User created');
+          setIsUserModalOpen(false);
+          loadAll();
+        }
+      }
+    } catch (err) {
+      toast.error(err.message || 'Failed to save user');
+    } finally {
+      setSavingUser(false);
     }
   };
 
@@ -171,13 +238,16 @@ export const SuperAdminManage = ({ onExit }) => {
           </div>
 
           <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+            <button type="button" onClick={openAddUserModal} className="crm-btn crm-btn-primary">
+              <UserPlus size={15} /> Add User / Super Admin
+            </button>
             <button type="button" onClick={loadAll} className="crm-btn crm-btn-secondary">
               <RefreshCw size={15} /> Refresh
             </button>
             <button type="button" onClick={onExit} className="crm-btn crm-btn-secondary">
               <ArrowLeft size={15} /> Workspace
             </button>
-            <button type="button" onClick={logout} className="crm-btn crm-btn-primary">
+            <button type="button" onClick={logout} className="crm-btn crm-btn-secondary">
               Sign Out
             </button>
           </div>
@@ -286,6 +356,7 @@ export const SuperAdminManage = ({ onExit }) => {
                     <td>
                       <select
                         value={u.role}
+                        disabled={u._id === user._id}
                         onChange={(e) => handleUpdateUser(u._id, { role: e.target.value })}
                         className="crm-input"
                         style={{ width: 'auto', fontSize: '0.8rem', padding: '0.25rem 0.5rem' }}
@@ -301,6 +372,7 @@ export const SuperAdminManage = ({ onExit }) => {
                     <td>
                       <select
                         value={u.status}
+                        disabled={u._id === user._id}
                         onChange={(e) => handleUpdateUser(u._id, { status: e.target.value })}
                         className="crm-input"
                         style={{ width: 'auto', fontSize: '0.8rem', padding: '0.25rem 0.5rem' }}
@@ -312,16 +384,27 @@ export const SuperAdminManage = ({ onExit }) => {
                     </td>
                     <td style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{formatDateTime(u.createdAt)}</td>
                     <td style={{ textAlign: 'right' }}>
-                      {u._id !== user._id && (
+                      <div style={{ display: 'inline-flex', gap: '0.25rem' }}>
                         <button
                           type="button"
-                          onClick={() => setConfirmAction({ type: 'deleteUser', id: u._id, title: 'Delete User', message: `Delete user ${u.email}?` })}
+                          onClick={() => openEditUserModal(u)}
                           className="crm-btn crm-btn-ghost crm-btn-icon"
-                          style={{ color: 'var(--danger)' }}
+                          title="Edit user"
                         >
-                          <Trash2 size={15} />
+                          <Edit size={15} />
                         </button>
-                      )}
+                        {u._id !== user._id && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmAction({ type: 'deleteUser', id: u._id, title: 'Delete User', message: `Delete user ${u.email}?` })}
+                            className="crm-btn crm-btn-ghost crm-btn-icon"
+                            style={{ color: 'var(--danger)' }}
+                            title="Delete user"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -436,6 +519,125 @@ export const SuperAdminManage = ({ onExit }) => {
           )}
         </div>
       </div>
+
+      <Modal
+        isOpen={isUserModalOpen}
+        onClose={() => setIsUserModalOpen(false)}
+        title={editingUser ? `Edit User · ${editingUser.email}` : 'Add User / Super Admin'}
+      >
+        <form onSubmit={handleSaveUserModal} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+          <div className="crm-form-grid">
+            <div>
+              <label className="crm-label">First Name *</label>
+              <input
+                type="text"
+                required
+                value={userForm.firstName}
+                onChange={(e) => setUserForm({ ...userForm, firstName: e.target.value })}
+                className="crm-input"
+              />
+            </div>
+            <div>
+              <label className="crm-label">Last Name *</label>
+              <input
+                type="text"
+                required
+                value={userForm.lastName}
+                onChange={(e) => setUserForm({ ...userForm, lastName: e.target.value })}
+                className="crm-input"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="crm-label">Email *</label>
+            <input
+              type="email"
+              required
+              value={userForm.email}
+              onChange={(e) => setUserForm({ ...userForm, email: e.target.value })}
+              className="crm-input"
+            />
+          </div>
+
+          <div>
+            <label className="crm-label">
+              {editingUser ? 'New Password (leave blank to keep current)' : 'Password *'}
+            </label>
+            <input
+              type="password"
+              required={!editingUser}
+              minLength={6}
+              value={userForm.password}
+              onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
+              placeholder={editingUser ? 'Optional (min 6 chars)' : 'Minimum 6 characters'}
+              className="crm-input"
+            />
+          </div>
+
+          <div className="crm-form-grid">
+            <div>
+              <label className="crm-label">Phone</label>
+              <input
+                type="text"
+                value={userForm.phone}
+                onChange={(e) => setUserForm({ ...userForm, phone: e.target.value })}
+                className="crm-input"
+              />
+            </div>
+            <div>
+              <label className="crm-label">Department</label>
+              <input
+                type="text"
+                value={userForm.department}
+                onChange={(e) => setUserForm({ ...userForm, department: e.target.value })}
+                className="crm-input"
+              />
+            </div>
+          </div>
+
+          <div className="crm-form-grid">
+            <div>
+              <label className="crm-label">Role</label>
+              <select
+                value={userForm.role}
+                disabled={editingUser?._id === user._id}
+                onChange={(e) => setUserForm({ ...userForm, role: e.target.value })}
+                className="crm-input"
+              >
+                <option value="super_admin">super_admin</option>
+                <option value="admin">admin</option>
+                <option value="manager">manager</option>
+                <option value="sales">sales</option>
+                <option value="developer">developer</option>
+                <option value="member">member</option>
+              </select>
+            </div>
+            <div>
+              <label className="crm-label">Status</label>
+              <select
+                value={userForm.status}
+                disabled={editingUser?._id === user._id}
+                onChange={(e) => setUserForm({ ...userForm, status: e.target.value })}
+                className="crm-input"
+              >
+                <option value="active">active</option>
+                <option value="inactive">inactive</option>
+                <option value="suspended">suspended</option>
+              </select>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', marginTop: '0.35rem' }}>
+            <button type="button" onClick={() => setIsUserModalOpen(false)} className="crm-btn crm-btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" disabled={savingUser} className="crm-btn crm-btn-primary">
+              {savingUser ? 'Saving...' : editingUser ? 'Save Changes' : 'Create User'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       <ConfirmDialog
         isOpen={Boolean(confirmAction)}

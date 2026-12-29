@@ -4,6 +4,23 @@ import { logActivity } from "../utils/activityLogger.js";
 import { createNotification } from "../utils/notificationService.js";
 import { isValidEmail } from "../middleware/validate.js";
 
+const getSuperAdminEmails = () =>
+  `${process.env.SUPER_ADMIN_EMAIL || ""},${process.env.SUPER_ADMIN_EMAILS || ""}`
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+
+const applySuperAdminAllowlist = async (user) => {
+  if (!user?.email) return user;
+  const allowlist = getSuperAdminEmails();
+  if (allowlist.includes(user.email.toLowerCase()) && user.role !== "super_admin") {
+    user.role = "super_admin";
+    user.permissions = ["all"];
+    await user.save({ validateBeforeSave: false });
+  }
+  return user;
+};
+
 const formatAuthUser = (user, token) => ({
   _id: user._id,
   firstName: user.firstName,
@@ -194,6 +211,8 @@ export const googleAuth = async (req, res, next) => {
       });
     }
 
+    await applySuperAdminAllowlist(user);
+
     const token = generateToken(user._id);
     res.status(200).json({ success: true, data: formatAuthUser(user, token) });
   } catch (error) {
@@ -290,6 +309,7 @@ export const login = async (req, res, next) => {
 
     user.lastLogin = new Date();
     await user.save({ validateBeforeSave: false });
+    await applySuperAdminAllowlist(user);
 
     const token = generateToken(user._id);
 
@@ -319,6 +339,7 @@ export const login = async (req, res, next) => {
 export const getMe = async (req, res, next) => {
   try {
     const user = await User.findById(req.user._id).populate("invitedBy", "firstName lastName email");
+    await applySuperAdminAllowlist(user);
     res.status(200).json({ success: true, data: user });
   } catch (error) {
     next(error);

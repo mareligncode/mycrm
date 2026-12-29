@@ -2,6 +2,7 @@ import express from "express";
 import {
   getAdminOverview,
   getAdminUsers,
+  createAdminUser,
   updateAdminUser,
   deleteAdminUser,
   getAdminProjects,
@@ -22,6 +23,7 @@ router.use(protect, authorize("super_admin"));
 router.get("/overview", getAdminOverview);
 
 router.get("/users", getAdminUsers);
+router.post("/users", createAdminUser);
 router.put("/users/:id", validateObjectIdParam("id"), updateAdminUser);
 router.delete("/users/:id", validateObjectIdParam("id"), deleteAdminUser);
 

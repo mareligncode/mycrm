@@ -100,6 +100,7 @@ export const activitiesApi = {
 export const superAdminApi = {
   getOverview: () => api.get('/admin/overview'),
   getUsers: () => api.get('/admin/users'),
+  createUser: (data) => api.post('/admin/users', data),
   updateUser: (id, data) => api.put(`/admin/users/${id}`, data),
   deleteUser: (id) => api.delete(`/admin/users/${id}`),
   getProjects: () => api.get('/admin/projects'),
