@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Briefcase,
   Plus,
@@ -47,6 +47,11 @@ export const Projects = ({ isOpenNewModal, onCloseNewModal, initialSelectedProje
   const [saving, setSaving] = useState(false);
   const [deleteTargetId, setDeleteTargetId] = useState(null);
 
+  const onClearInitialProjectRef = useRef(onClearInitialProject);
+  onClearInitialProjectRef.current = onClearInitialProject;
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
+
   const fetchProjects = useCallback(async () => {
     try {
       setLoading(true);
@@ -57,15 +62,15 @@ export const Projects = ({ isOpenNewModal, onCloseNewModal, initialSelectedProje
         if (initialSelectedProjectId) {
           const match = list.find((p) => p._id === initialSelectedProjectId);
           if (match) setActiveProject(match);
-          onClearInitialProject?.();
+          onClearInitialProjectRef.current?.();
         }
       }
     } catch (err) {
-      toast.error(err.message || 'Failed to load projects');
+      toastRef.current.error(err.message || 'Failed to load projects');
     } finally {
       setLoading(false);
     }
-  }, [initialSelectedProjectId, onClearInitialProject, toast]);
+  }, [initialSelectedProjectId]);
 
   useEffect(() => {
     fetchProjects();

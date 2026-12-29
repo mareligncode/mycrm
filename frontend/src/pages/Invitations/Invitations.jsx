@@ -25,6 +25,8 @@ export const Invitations = () => {
   const [projectId, setProjectId] = useState('');
   const [sending, setSending] = useState(false);
   const [createdLink, setCreatedLink] = useState('');
+  const [createdEmail, setCreatedEmail] = useState('');
+  const [emailSentStatus, setEmailSentStatus] = useState(false);
   const [copied, setCopied] = useState(false);
   const [revokeId, setRevokeId] = useState(null);
 
@@ -59,9 +61,14 @@ export const Invitations = () => {
       const res = await invitationsApi.create(payload);
       if (res.success && res.data) {
         const token = res.data.invitationToken || '';
-        const link = token ? `${window.location.origin}/?token=${token}` : '';
+        const targetEmail = res.data.email || email.trim();
+        const link = token
+          ? `${window.location.origin}/?token=${token}&email=${encodeURIComponent(targetEmail)}`
+          : '';
         setCreatedLink(link);
-        toast.success('Invitation created');
+        setCreatedEmail(targetEmail);
+        setEmailSentStatus(Boolean(res.data.emailSent));
+        toast.success(res.data.emailSent ? 'Invitation emailed & link generated' : 'Random invite link generated');
         setEmail('');
         fetchData();
       }
@@ -290,26 +297,44 @@ export const Invitations = () => {
           {createdLink && (
             <div
               style={{
-                padding: '0.75rem',
+                padding: '0.85rem',
                 borderRadius: '10px',
                 backgroundColor: 'var(--bg-muted)',
                 border: '1px solid var(--border-color)',
                 display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
+                flexDirection: 'column',
+                gap: '0.6rem',
               }}
             >
-              <input
-                type="text"
-                readOnly
-                value={createdLink}
-                className="crm-input"
-                style={{ fontSize: '0.8rem', flex: 1 }}
-              />
-              <button type="button" onClick={handleCopyLink} className="crm-btn crm-btn-secondary">
-                {copied ? <Check size={15} /> : <Copy size={15} />}
-                <span>{copied ? 'Copied' : 'Copy'}</span>
-              </button>
+              <div style={{ fontSize: '0.8rem', fontWeight: 600, color: emailSentStatus ? 'var(--success-text)' : 'var(--text-main)' }}>
+                {emailSentStatus
+                  ? `Email sent to ${createdEmail}. You can also copy the random invite link:`
+                  : `Random invite link generated for ${createdEmail}:`}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <input
+                  type="text"
+                  readOnly
+                  value={createdLink}
+                  className="crm-input"
+                  style={{ fontSize: '0.8rem', flex: 1 }}
+                />
+                <button type="button" onClick={handleCopyLink} className="crm-btn crm-btn-secondary">
+                  {copied ? <Check size={15} /> : <Copy size={15} />}
+                  <span>{copied ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+              <a
+                href={`mailto:${encodeURIComponent(createdEmail)}?subject=${encodeURIComponent(
+                  'Invitation to join CRM Workspace'
+                )}&body=${encodeURIComponent(
+                  `Hello,\n\nYou have been invited to join our CRM workspace. Click the link below to accept your invitation and set up your account:\n\n${createdLink}\n`
+                )}`}
+                className="crm-btn crm-btn-secondary"
+                style={{ justifyContent: 'center', textDecoration: 'none' }}
+              >
+                <Mail size={15} /> Send via Email App
+              </a>
             </div>
           )}
 

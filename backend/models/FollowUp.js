@@ -11,6 +11,9 @@ const followUpSchema = new mongoose.Schema({
 
   project: { type: mongoose.Schema.Types.ObjectId, ref: "Project" },
 
+  stage: { type: String, trim: true },
+  nextStage: { type: String, trim: true },
+
   assignedTo: {
     type: mongoose.Schema.Types.ObjectId,
     ref: "User",

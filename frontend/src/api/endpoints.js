@@ -50,6 +50,8 @@ export const projectsApi = {
   getClients: (id, params) => api.get(`/projects/${id}/clients`, params),
   createClient: (id, data) => api.post(`/projects/${id}/clients`, data),
   updateClientStage: (id, clientId, stage) => api.patch(`/projects/${id}/clients/${clientId}/stage`, { stage }),
+  getClientFollowUps: (id, clientId) => api.get(`/projects/${id}/clients/${clientId}/followups`),
+  logClientFollowUp: (id, clientId, data) => api.post(`/projects/${id}/clients/${clientId}/followups`, data),
   addMember: (id, userId, responsibility) => api.post(`/projects/${id}/members`, { user: userId, responsibility }),
   removeMember: (id, userId) => api.delete(`/projects/${id}/members/${userId}`),
 };

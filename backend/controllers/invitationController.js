@@ -67,7 +67,7 @@ export const createInvitation = async (req, res, next) => {
       );
     }
 
-    const invitationUrl = `/accept-invitation?token=${rawToken}&email=${encodeURIComponent(email)}`;
+    const invitationUrl = `/?token=${rawToken}&email=${encodeURIComponent(email)}`;
     const appBaseUrl = (process.env.FRONTEND_URL || "").replace(/\/+$/, "");
     const fullInviteLink = appBaseUrl ? `${appBaseUrl}${invitationUrl}` : invitationUrl;
 
@@ -84,7 +84,7 @@ export const createInvitation = async (req, res, next) => {
       success: true,
       message: emailResult.success
         ? "Invitation created and emailed successfully"
-        : "Invitation created successfully",
+        : "Invitation link generated successfully",
       data: {
         _id: invitation._id,
         email: invitation.email,
@@ -92,6 +92,7 @@ export const createInvitation = async (req, res, next) => {
         expiresAt: invitation.expiresAt,
         invitationToken: rawToken,
         invitationUrl,
+        invitationLink: fullInviteLink,
         emailSent: emailResult.success,
       },
     });

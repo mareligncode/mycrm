@@ -12,6 +12,8 @@ import {
   getProjectClients,
   createProjectClient,
   updateProjectClientStage,
+  getProjectClientFollowUps,
+  logProjectClientFollowUp,
 } from "../controllers/projectController.js";
 import { protect } from "../middleware/auth.js";
 import { validateObjectIdParam } from "../middleware/validate.js";
@@ -41,6 +43,10 @@ router.patch(
   validateObjectIdParam("clientId"),
   updateProjectClientStage
 );
+router.route("/:id/clients/:clientId/followups")
+  .all(validateObjectIdParam("id"), validateObjectIdParam("clientId"))
+  .get(getProjectClientFollowUps)
+  .post(logProjectClientFollowUp);
 
 router.post("/:id/members", validateObjectIdParam("id"), addTeamMember);
 router.delete("/:id/members/:userId", validateObjectIdParam("id"), validateObjectIdParam("userId"), removeTeamMember);

@@ -1,5 +1,6 @@
 import Project from "../models/Project.js";
 import Client from "../models/Client.js";
+import FollowUp from "../models/FollowUp.js";
 import { escapeRegex, parsePagination } from "../middleware/validate.js";
 import { logActivity } from "../utils/activityLogger.js";
 import { broadcastNotification, createNotification } from "../utils/notificationService.js";
@@ -631,6 +632,151 @@ export const updateProjectClientStage = async (req, res, next) => {
     });
 
     res.status(200).json({ success: true, data: client });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Get follow-up & stage logs for a client inside a project
+// @route   GET /api/projects/:id/clients/:clientId/followups
+// @access  Private
+export const getProjectClientFollowUps = async (req, res, next) => {
+  try {
+    const project = await Project.findById(req.params.id).select("createdBy projectManager teamMembers");
+    if (!project) {
+      return res.status(404).json({ success: false, message: "Project not found" });
+    }
+    if (!canAccessProject(project, req.user._id)) {
+      return res.status(403).json({ success: false, message: "Not authorized" });
+    }
+
+    const logs = await FollowUp.find({
+      project: project._id,
+      client: req.params.clientId,
+    })
+      .populate("assignedTo", "firstName lastName email")
+      .populate("createdBy", "firstName lastName email")
+      .sort({ createdAt: -1 });
+
+    res.status(200).json({ success: true, count: logs.length, data: logs });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Log a stage follow-up result and optionally schedule next action + reminder
+// @route   POST /api/projects/:id/clients/:clientId/followups
+// @access  Private
+export const logProjectClientFollowUp = async (req, res, next) => {
+  try {
+    const project = await Project.findById(req.params.id);
+    if (!project) {
+      return res.status(404).json({ success: false, message: "Project not found" });
+    }
+    if (!canAccessProject(project, req.user._id)) {
+      return res.status(403).json({ success: false, message: "Not authorized" });
+    }
+
+    const client = await Client.findById(req.params.clientId);
+    if (!client) {
+      return res.status(404).json({ success: false, message: "Client not found" });
+    }
+
+    const {
+      title,
+      type = "call",
+      outcome = "connected_interested",
+      outcomeNotes = "",
+      moveToStage,
+      nextActionTitle,
+      nextActionStage,
+      nextFollowUpAt,
+      reminderAt,
+    } = req.body;
+
+    const stageLabels = new Map((project.clientStages || []).map((s) => [s.key, s.label]));
+    const recordedStage = client.stage || project.clientStages?.[0]?.key || "lead";
+
+    const logged = await FollowUp.create({
+      title: title?.trim() || `${stageLabels.get(recordedStage) || recordedStage} Follow-Up`,
+      client: client._id,
+      project: project._id,
+      stage: recordedStage,
+      nextStage: moveToStage || nextActionStage || undefined,
+      assignedTo: req.user._id,
+      createdBy: req.user._id,
+      type,
+      status: "completed",
+      outcome,
+      outcomeNotes: outcomeNotes?.trim() || "",
+      scheduledAt: new Date(),
+      completedAt: new Date(),
+      nextFollowUpAt: nextFollowUpAt ? new Date(nextFollowUpAt) : undefined,
+      nextActionSuggestion: nextActionTitle?.trim() || undefined,
+    });
+
+    if (moveToStage && stageLabels.has(moveToStage)) {
+      client.stage = moveToStage;
+    }
+    client.lastContactedAt = new Date();
+
+    let scheduledNext = null;
+    if (nextFollowUpAt) {
+      const nextDate = new Date(nextFollowUpAt);
+      const resolvedReminder = reminderAt ? new Date(reminderAt) : nextDate;
+      const targetStage = nextActionStage && stageLabels.has(nextActionStage)
+        ? nextActionStage
+        : client.stage;
+
+      scheduledNext = await FollowUp.create({
+        title: nextActionTitle?.trim() || `Next: ${stageLabels.get(targetStage) || targetStage}`,
+        client: client._id,
+        project: project._id,
+        stage: targetStage,
+        assignedTo: req.user._id,
+        createdBy: req.user._id,
+        type,
+        status: "pending",
+        outcome: "pending",
+        scheduledAt: nextDate,
+        reminderAt: resolvedReminder,
+        previousFollowUp: logged._id,
+      });
+
+      logged.nextFollowUp = scheduledNext._id;
+      await logged.save();
+
+      client.nextFollowUpAt = nextDate;
+
+      await createNotification({
+        recipient: req.user._id,
+        title: `Reminder Scheduled · ${client.clientName}`,
+        message: `${scheduledNext.title} scheduled for ${nextDate.toLocaleString()} (${project.projectName}).`,
+        type: "follow_up",
+        channels: ["in_app"],
+        entityType: "followup",
+        entityId: scheduledNext._id,
+      });
+    }
+
+    await client.save();
+
+    await logActivity({
+      action: "log_client_followup",
+      description: `Logged ${type} (${outcome}) for "${client.clientName}" in "${project.projectName}"`,
+      performedBy: req.user._id,
+      entityType: "client",
+      entityId: client._id,
+    });
+
+    res.status(201).json({
+      success: true,
+      data: {
+        logged,
+        scheduledNext,
+        client,
+      },
+    });
   } catch (error) {
     next(error);
   }

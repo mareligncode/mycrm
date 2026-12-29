@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   ArrowLeft,
   Plus,
@@ -18,6 +18,8 @@ import {
   Building2,
   Eye,
   UserPlus,
+  CalendarCheck,
+  Clock,
 } from 'lucide-react';
 import { projectsApi, clientsApi, usersApi, invitationsApi } from '../../api/endpoints';
 import { useLanguage } from '../../context/LanguageContext';
@@ -102,6 +104,22 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
   const [detailClient, setDetailClient] = useState(null);
   const [deleteClientId, setDeleteClientId] = useState(null);
 
+  // Stage-by-stage follow-up log & reminder modal
+  const [followUpClient, setFollowUpClient] = useState(null);
+  const [followUpLogs, setFollowUpLogs] = useState([]);
+  const [loadingLogs, setLoadingLogs] = useState(false);
+  const [savingFollowUp, setSavingFollowUp] = useState(false);
+  const [followUpForm, setFollowUpForm] = useState({
+    type: 'call',
+    outcome: 'connected_interested',
+    outcomeNotes: '',
+    moveToStage: '',
+    nextActionTitle: '',
+    nextActionStage: '',
+    nextFollowUpAt: '',
+    sendReminder: true,
+  });
+
   // Schema builder state
   const [stagesDraft, setStagesDraft] = useState(initialProject.clientStages || []);
   const [fieldsDraft, setFieldsDraft] = useState(
@@ -119,6 +137,11 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
   const [inviteRole, setInviteRole] = useState('member');
   const [inviting, setInviting] = useState(false);
 
+  const onProjectUpdatedRef = useRef(onProjectUpdated);
+  onProjectUpdatedRef.current = onProjectUpdated;
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
+
   const loadWorkspace = useCallback(async () => {
     try {
       setLoading(true);
@@ -135,17 +158,17 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
             optionsText: Array.isArray(f.options) ? f.options.join(', ') : '',
           }))
         );
-        onProjectUpdated?.(projRes.data);
+        onProjectUpdatedRef.current?.(projRes.data);
       }
       if (clientsRes.success) {
         setClients(clientsRes.data || []);
       }
     } catch (err) {
-      toast.error(err.message || 'Failed to load project workspace');
+      toastRef.current.error(err.message || 'Failed to load project workspace');
     } finally {
       setLoading(false);
     }
-  }, [initialProject._id, onProjectUpdated, toast]);
+  }, [initialProject._id]);
 
   useEffect(() => {
     loadWorkspace();
@@ -181,6 +204,71 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
     }
     return true;
   });
+
+  const openFollowUpModal = async (client) => {
+    setFollowUpClient(client);
+    const currentIdx = stages.findIndex((s) => s.key === client.stage);
+    const suggestedNextStage =
+      currentIdx >= 0 && currentIdx + 1 < stages.length
+        ? stages[currentIdx + 1].key
+        : client.stage || stages[0]?.key || '';
+
+    setFollowUpForm({
+      type: 'call',
+      outcome: 'connected_interested',
+      outcomeNotes: '',
+      moveToStage: client.stage || stages[0]?.key || '',
+      nextActionTitle: '',
+      nextActionStage: suggestedNextStage,
+      nextFollowUpAt: '',
+      sendReminder: true,
+    });
+    setFollowUpLogs([]);
+    setLoadingLogs(true);
+    try {
+      const res = await projectsApi.getClientFollowUps(project._id, client._id);
+      if (res.success) setFollowUpLogs(res.data || []);
+    } catch {
+      // ignore
+    } finally {
+      setLoadingLogs(false);
+    }
+  };
+
+  const handleSubmitFollowUp = async (e) => {
+    e.preventDefault();
+    if (!followUpClient) return;
+    setSavingFollowUp(true);
+    try {
+      const payload = {
+        type: followUpForm.type,
+        outcome: followUpForm.outcome,
+        outcomeNotes: followUpForm.outcomeNotes,
+        moveToStage: followUpForm.moveToStage || undefined,
+        nextActionTitle: followUpForm.nextActionTitle || undefined,
+        nextActionStage: followUpForm.nextActionStage || undefined,
+        nextFollowUpAt: followUpForm.nextFollowUpAt || undefined,
+        reminderAt:
+          followUpForm.sendReminder && followUpForm.nextFollowUpAt
+            ? followUpForm.nextFollowUpAt
+            : undefined,
+      };
+      const res = await projectsApi.logClientFollowUp(project._id, followUpClient._id, payload);
+      if (res.success) {
+        toast.success(
+          followUpForm.nextFollowUpAt
+            ? 'Follow-up logged & next reminder scheduled'
+            : 'Follow-up & stage result logged'
+        );
+        setFollowUpClient(null);
+        loadWorkspace();
+      }
+    } catch (err) {
+      toast.error(err.message || 'Failed to log follow-up');
+    } finally {
+      setSavingFollowUp(false);
+    }
+  };
 
   const openAddClient = (defaultStageKey) => {
     setEditingClient(null);
@@ -811,6 +899,15 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
                             <div style={{ display: 'flex', gap: '0.2rem' }}>
                               <button
                                 type="button"
+                                onClick={() => openFollowUpModal(client)}
+                                className="crm-btn crm-btn-ghost crm-btn-icon"
+                                style={{ color: 'var(--accent, #fbad18)' }}
+                                title="Log Follow-Up & Next Stage"
+                              >
+                                <CalendarCheck size={14} />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => openEditClient(client)}
                                 className="crm-btn crm-btn-ghost crm-btn-icon"
                                 title="Edit client"
@@ -952,6 +1049,15 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
                       ))}
                       <td style={{ textAlign: 'right' }}>
                         <div style={{ display: 'inline-flex', gap: '0.25rem' }}>
+                          <button
+                            type="button"
+                            onClick={() => openFollowUpModal(client)}
+                            className="crm-btn crm-btn-ghost crm-btn-icon"
+                            style={{ color: 'var(--accent, #fbad18)' }}
+                            title="Log Follow-Up & Next Stage"
+                          >
+                            <CalendarCheck size={15} />
+                          </button>
                           <button type="button" onClick={() => setDetailClient(client)} className="crm-btn crm-btn-ghost crm-btn-icon" title="View">
                             <Eye size={15} />
                           </button>
@@ -1423,6 +1529,17 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
                 onClick={() => {
                   const target = detailClient;
                   setDetailClient(null);
+                  openFollowUpModal(target);
+                }}
+                className="crm-btn crm-btn-secondary"
+              >
+                <CalendarCheck size={15} /> Log Follow-Up
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = detailClient;
+                  setDetailClient(null);
                   openEditClient(target);
                 }}
                 className="crm-btn crm-btn-primary"
@@ -1442,6 +1559,176 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
           </div>
         )}
       </Drawer>
+
+      {/* Stage-by-Stage Follow-Up & Reminder Modal */}
+      <Modal
+        isOpen={Boolean(followUpClient)}
+        onClose={() => setFollowUpClient(null)}
+        title={`Follow-Up & Stage Log · ${followUpClient?.clientName || ''}`}
+        size="lg"
+      >
+        <form onSubmit={handleSubmitFollowUp} style={{ display: 'flex', flexDirection: 'column', gap: '0.95rem' }}>
+          <div className="crm-form-grid">
+            <div>
+              <label className="crm-label">Action Type</label>
+              <select
+                value={followUpForm.type}
+                onChange={(e) => setFollowUpForm({ ...followUpForm, type: e.target.value })}
+                className="crm-input"
+              >
+                <option value="call">Phone Call</option>
+                <option value="email">Email</option>
+                <option value="meeting">Meeting</option>
+                <option value="demo">Product Demo</option>
+                <option value="whatsapp">WhatsApp</option>
+                <option value="telegram">Telegram</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <div>
+              <label className="crm-label">Result / Outcome *</label>
+              <select
+                value={followUpForm.outcome}
+                onChange={(e) => setFollowUpForm({ ...followUpForm, outcome: e.target.value })}
+                className="crm-input"
+              >
+                <option value="connected_interested">Connected — Interested</option>
+                <option value="meeting_scheduled">Meeting Scheduled</option>
+                <option value="quote_sent">Proposal / Quote Sent</option>
+                <option value="no_answer_voicemail">No Answer / Voicemail</option>
+                <option value="rescheduled">Rescheduled</option>
+                <option value="won_converted">Won / Converted</option>
+                <option value="lost_disqualified">Lost / Disqualified</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="crm-label">Result Notes</label>
+            <textarea
+              rows={2}
+              value={followUpForm.outcomeNotes}
+              onChange={(e) => setFollowUpForm({ ...followUpForm, outcomeNotes: e.target.value })}
+              placeholder="What happened in this stage?"
+              className="crm-input"
+            />
+          </div>
+
+          <div>
+            <label className="crm-label">Update Current Stage</label>
+            <select
+              value={followUpForm.moveToStage}
+              onChange={(e) => setFollowUpForm({ ...followUpForm, moveToStage: e.target.value })}
+              className="crm-input"
+            >
+              {stages.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '0.85rem' }}>
+            <div style={{ fontSize: '0.8rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: '0.65rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <Clock size={14} /> Schedule Next Action & Reminder (Optional)
+            </div>
+            <div className="crm-form-grid">
+              <div>
+                <label className="crm-label">Next Action</label>
+                <input
+                  type="text"
+                  value={followUpForm.nextActionTitle}
+                  onChange={(e) => setFollowUpForm({ ...followUpForm, nextActionTitle: e.target.value })}
+                  placeholder="e.g. Send contract or follow up"
+                  className="crm-input"
+                />
+              </div>
+              <div>
+                <label className="crm-label">Next Action Stage</label>
+                <select
+                  value={followUpForm.nextActionStage}
+                  onChange={(e) => setFollowUpForm({ ...followUpForm, nextActionStage: e.target.value })}
+                  className="crm-input"
+                >
+                  {stages.map((s) => (
+                    <option key={s.key} value={s.key}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="crm-form-grid" style={{ marginTop: '0.65rem', alignItems: 'center' }}>
+              <div>
+                <label className="crm-label">Next Follow-Up Date & Time</label>
+                <input
+                  type="datetime-local"
+                  value={followUpForm.nextFollowUpAt}
+                  onChange={(e) => setFollowUpForm({ ...followUpForm, nextFollowUpAt: e.target.value })}
+                  className="crm-input"
+                />
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', paddingTop: '1.2rem', fontSize: '0.85rem' }}>
+                <input
+                  type="checkbox"
+                  checked={followUpForm.sendReminder}
+                  onChange={(e) => setFollowUpForm({ ...followUpForm, sendReminder: e.target.checked })}
+                />
+                <span>Send reminder notification when due</span>
+              </label>
+            </div>
+          </div>
+
+          {/* Previous Stage Logs */}
+          <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '0.75rem' }}>
+            <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
+              Stage & Follow-Up History ({followUpLogs.length})
+            </div>
+            {loadingLogs ? (
+              <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>Loading history...</div>
+            ) : followUpLogs.length === 0 ? (
+              <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>No follow-up logs recorded yet.</div>
+            ) : (
+              <div style={{ maxHeight: '160px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                {followUpLogs.map((log) => (
+                  <div
+                    key={log._id}
+                    style={{
+                      padding: '0.55rem 0.75rem',
+                      borderRadius: '8px',
+                      backgroundColor: 'var(--bg-muted)',
+                      fontSize: '0.8rem',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      gap: '0.5rem',
+                    }}
+                  >
+                    <div>
+                      <strong>{log.title}</strong> · <span style={{ textTransform: 'capitalize' }}>{log.type}</span> ({log.outcome})
+                      {log.outcomeNotes && <div style={{ color: 'var(--text-secondary)', marginTop: '0.15rem' }}>{log.outcomeNotes}</div>}
+                    </div>
+                    <span style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap', fontSize: '0.74rem' }}>
+                      {formatDate(log.scheduledAt || log.createdAt)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+            <button type="button" onClick={() => setFollowUpClient(null)} className="crm-btn crm-btn-secondary">
+              {t('cancel')}
+            </button>
+            <button type="submit" disabled={savingFollowUp} className="crm-btn crm-btn-primary">
+              <Check size={16} />
+              <span>{savingFollowUp ? 'Saving...' : 'Save Log & Schedule'}</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       <ConfirmDialog
         isOpen={Boolean(deleteClientId)}
