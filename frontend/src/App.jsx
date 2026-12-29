@@ -11,15 +11,12 @@ import { CommandPalette } from './components/common/CommandPalette';
 
 // Pages
 import { Login } from './pages/Auth/Login';
-import { RegisterAdmin } from './pages/Auth/RegisterAdmin';
+import { Signup } from './pages/Auth/Signup';
 import { AcceptInvite } from './pages/Auth/AcceptInvite';
 import { Dashboard } from './pages/Dashboard/Dashboard';
-import { Clients } from './pages/Clients/Clients';
-import { Deals } from './pages/Deals/Deals';
 import { Projects } from './pages/Projects/Projects';
-import { FollowUps } from './pages/FollowUps/FollowUps';
-import { Team } from './pages/Team/Team';
-import { TelegramSettings } from './pages/Telegram/TelegramSettings';
+import { Invitations } from './pages/Invitations/Invitations';
+import { Notifications } from './pages/Notifications/Notifications';
 import { Profile } from './pages/Profile/Profile';
 
 function MainApp() {
@@ -35,11 +32,9 @@ function MainApp() {
     return params.get('token') || params.get('inviteToken') ? 'invite' : 'login';
   });
 
-  // Quick modals triggers across pages
-  const [openNewClientModal, setOpenNewClientModal] = useState(false);
-  const [openNewDealModal, setOpenNewDealModal] = useState(false);
+  // Quick modal & project selection triggers
   const [openNewProjectModal, setOpenNewProjectModal] = useState(false);
-  const [openNewFollowUpModal, setOpenNewFollowUpModal] = useState(false);
+  const [selectedProjectId, setSelectedProjectId] = useState(null);
 
   // Global Ctrl+K / Cmd+K shortcut
   useEffect(() => {
@@ -88,7 +83,7 @@ function MainApp() {
   // Not authenticated: render auth flows
   if (!isAuthenticated) {
     if (authView === 'register') {
-      return <RegisterAdmin onBackToLogin={() => setAuthView('login')} />;
+      return <Signup onBackToLogin={() => setAuthView('login')} />;
     }
     if (authView === 'invite') {
       return <AcceptInvite onBackToLogin={() => setAuthView('login')} />;
@@ -135,36 +130,14 @@ function MainApp() {
           {activePage === 'dashboard' && (
             <Dashboard
               setActivePage={setActivePage}
-              onOpenAddClient={() => {
-                setActivePage('clients');
-                setOpenNewClientModal(true);
-              }}
-              onOpenAddDeal={() => {
-                setActivePage('deals');
-                setOpenNewDealModal(true);
-              }}
-              onOpenAddProject={() => {
+              onOpenNewProject={() => {
                 setActivePage('projects');
                 setOpenNewProjectModal(true);
               }}
-              onOpenAddFollowUp={() => {
-                setActivePage('followups');
-                setOpenNewFollowUpModal(true);
+              onSelectProject={(projId) => {
+                setSelectedProjectId(projId);
+                setActivePage('projects');
               }}
-            />
-          )}
-
-          {activePage === 'clients' && (
-            <Clients
-              isOpenNewModal={openNewClientModal}
-              onCloseNewModal={() => setOpenNewClientModal(false)}
-            />
-          )}
-
-          {activePage === 'deals' && (
-            <Deals
-              isOpenNewModal={openNewDealModal}
-              onCloseNewModal={() => setOpenNewDealModal(false)}
             />
           )}
 
@@ -172,19 +145,14 @@ function MainApp() {
             <Projects
               isOpenNewModal={openNewProjectModal}
               onCloseNewModal={() => setOpenNewProjectModal(false)}
+              initialSelectedProjectId={selectedProjectId}
+              onClearInitialProject={() => setSelectedProjectId(null)}
             />
           )}
 
-          {activePage === 'followups' && (
-            <FollowUps
-              isOpenNewModal={openNewFollowUpModal}
-              onCloseNewModal={() => setOpenNewFollowUpModal(false)}
-            />
-          )}
+          {activePage === 'invitations' && <Invitations />}
 
-          {activePage === 'team' && <Team />}
-
-          {activePage === 'telegram' && <TelegramSettings />}
+          {activePage === 'notifications' && <Notifications />}
 
           {activePage === 'profile' && <Profile />}
         </main>
@@ -200,21 +168,9 @@ function MainApp() {
             setActivePage(target);
           }
         }}
-        onOpenNewClient={() => {
-          setActivePage('clients');
-          setOpenNewClientModal(true);
-        }}
-        onOpenNewDeal={() => {
-          setActivePage('deals');
-          setOpenNewDealModal(true);
-        }}
         onOpenNewProject={() => {
           setActivePage('projects');
           setOpenNewProjectModal(true);
-        }}
-        onOpenNewFollowUp={() => {
-          setActivePage('followups');
-          setOpenNewFollowUpModal(true);
         }}
       />
     </div>

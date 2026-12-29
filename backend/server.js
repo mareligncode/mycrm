@@ -55,7 +55,9 @@ const authLimiter = createRateLimiter({
 });
 
 app.use("/api/auth/login", authLimiter);
+app.use("/api/auth/register", authLimiter);
 app.use("/api/auth/register-admin", authLimiter);
+app.use("/api/auth/google", authLimiter);
 app.use("/api", apiLimiter);
 
 // Health Check

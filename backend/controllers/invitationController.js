@@ -1,4 +1,5 @@
 import Invitation from "../models/Invitation.js";
+import Project from "../models/Project.js";
 import User from "../models/User.js";
 import { generateRandomToken, hashToken, generateToken } from "../utils/token.js";
 import { logActivity } from "../utils/activityLogger.js";
@@ -12,7 +13,7 @@ import { isValidEmail } from "../middleware/validate.js";
 // @access  Private (admin, super_admin, manager)
 export const createInvitation = async (req, res, next) => {
   try {
-    const { email, role = "member" } = req.body;
+    const { email, role = "member", project } = req.body;
 
     if (!email || !isValidEmail(email)) {
       return res.status(400).json({ success: false, message: "A valid email is required" });
@@ -44,6 +45,7 @@ export const createInvitation = async (req, res, next) => {
     const invitation = await Invitation.create({
       email,
       role,
+      project: project || undefined,
       tokenHash,
       invitedBy: req.user._id,
       status: "pending",
@@ -107,6 +109,11 @@ export const getInvitations = async (req, res, next) => {
     const query = {};
     if (status) query.status = status;
 
+    const isAdmin = ["super_admin", "admin", "manager"].includes(req.user.role);
+    if (!isAdmin) {
+      query.invitedBy = req.user._id;
+    }
+
     const pageNum = parseInt(page, 10);
     const limitNum = parseInt(limit, 10);
     const skip = (pageNum - 1) * limitNum;
@@ -114,6 +121,7 @@ export const getInvitations = async (req, res, next) => {
     const total = await Invitation.countDocuments(query);
     const invitations = await Invitation.find(query)
       .populate("invitedBy", "firstName lastName email")
+      .populate("project", "projectName projectCode")
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limitNum);
@@ -139,6 +147,12 @@ export const revokeInvitation = async (req, res, next) => {
     const invitation = await Invitation.findById(req.params.id);
     if (!invitation) {
       return res.status(404).json({ success: false, message: "Invitation not found" });
+    }
+
+    const isAdmin = ["super_admin", "admin"].includes(req.user.role);
+    const isOwner = invitation.invitedBy && invitation.invitedBy.toString() === req.user._id.toString();
+    if (!isAdmin && !isOwner) {
+      return res.status(403).json({ success: false, message: "Not authorized to revoke this invitation" });
     }
 
     if (invitation.status !== "pending") {
@@ -258,6 +272,23 @@ export const acceptInvitation = async (req, res, next) => {
     invitation.status = "accepted";
     invitation.acceptedAt = new Date();
     await invitation.save();
+
+    if (invitation.project) {
+      const targetProject = await Project.findById(invitation.project);
+      if (targetProject) {
+        const alreadyMember = (targetProject.teamMembers || []).some(
+          (m) => m.user && m.user.toString() === user._id.toString()
+        );
+        if (!alreadyMember) {
+          targetProject.teamMembers.push({
+            user: user._id,
+            responsibility: invitation.role || "member",
+            assignedAt: new Date(),
+          });
+          await targetProject.save();
+        }
+      }
+    }
 
     await logActivity({
       action: "accept_invitation",

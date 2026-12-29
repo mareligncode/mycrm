@@ -7,7 +7,6 @@ import {
   acceptInvitation,
 } from "../controllers/invitationController.js";
 import { protect } from "../middleware/auth.js";
-import { authorize } from "../middleware/roles.js";
 
 const router = express.Router();
 
@@ -16,12 +15,12 @@ router.get("/verify/:token", verifyInvitation);
 router.get("/verify", verifyInvitation);
 router.post("/accept", acceptInvitation);
 
-// Protected admin routes
+// Protected routes (available to all authenticated users)
 router.use(protect);
 router.route("/")
-  .post(authorize("super_admin", "admin", "manager"), createInvitation)
-  .get(authorize("super_admin", "admin", "manager"), getInvitations);
+  .post(createInvitation)
+  .get(getInvitations);
 
-router.put("/:id/revoke", authorize("super_admin", "admin"), revokeInvitation);
+router.put("/:id/revoke", revokeInvitation);
 
 export default router;

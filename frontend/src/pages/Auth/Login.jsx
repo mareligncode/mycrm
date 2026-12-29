@@ -3,6 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { Layers, AlertCircle, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { AuthLayout } from './AuthLayout';
+import { GoogleSignInButton } from './GoogleSignInButton';
 
 export const Login = ({ onSwitchToRegister, onSwitchToAcceptInvite }) => {
   const { login } = useAuth();
@@ -76,6 +77,18 @@ export const Login = ({ onSwitchToRegister, onSwitchToAcceptInvite }) => {
           </div>
         )}
 
+        <div style={{ marginBottom: '1rem' }}>
+          <GoogleSignInButton text="signin_with" onError={(msg) => setError(msg)} />
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+          <div style={{ flex: 1, height: '1px', backgroundColor: 'var(--border-color)' }} />
+          <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>
+            or with email
+          </span>
+          <div style={{ flex: 1, height: '1px', backgroundColor: 'var(--border-color)' }} />
+        </div>
+
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <div>
             <label className="crm-label">{t('email')}</label>
@@ -141,12 +154,12 @@ export const Login = ({ onSwitchToRegister, onSwitchToAcceptInvite }) => {
               background: 'none',
               border: 'none',
               color: 'var(--primary)',
-              fontSize: '0.82rem',
+              fontSize: '0.84rem',
               fontWeight: 600,
               cursor: 'pointer',
             }}
           >
-            {t('registerSuperAdminPrompt')}
+            New here? {t('signup')}
           </button>
           <button
             type="button"

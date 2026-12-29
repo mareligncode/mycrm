@@ -1,0 +1,1455 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  ArrowLeft,
+  Plus,
+  Search,
+  LayoutGrid,
+  List,
+  Sliders,
+  Users,
+  Edit,
+  Trash2,
+  ArrowUp,
+  ArrowDown,
+  Save,
+  Check,
+  Mail,
+  Phone,
+  Building2,
+  Eye,
+  UserPlus,
+} from 'lucide-react';
+import { projectsApi, clientsApi, usersApi, invitationsApi } from '../../api/endpoints';
+import { useLanguage } from '../../context/LanguageContext';
+import { useToast } from '../../context/ToastContext';
+import { Modal } from '../../components/common/Modal';
+import { Drawer } from '../../components/common/Drawer';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
+import { EmptyState } from '../../components/common/EmptyState';
+import { Avatar } from '../../components/common/Avatar';
+import { StatusBadge, PriorityBadge } from '../../components/common/Badge';
+
+const DATA_TYPE_OPTIONS = [
+  { value: 'text', label: 'Text' },
+  { value: 'textarea', label: 'Long Text' },
+  { value: 'number', label: 'Number' },
+  { value: 'currency', label: 'Currency' },
+  { value: 'email', label: 'Email' },
+  { value: 'phone', label: 'Phone' },
+  { value: 'date', label: 'Date' },
+  { value: 'select', label: 'Dropdown Select' },
+  { value: 'boolean', label: 'Yes / No (Boolean)' },
+  { value: 'url', label: 'URL / Link' },
+];
+
+const STAGE_COLORS = [
+  '#6366f1',
+  '#0ea5e9',
+  '#10b981',
+  '#f59e0b',
+  '#ef4444',
+  '#8b5cf6',
+  '#ec4899',
+  '#14b8a6',
+];
+
+const slugify = (val, prefix = 'item', idx = 0) => {
+  const cleaned = String(val || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned || `${prefix}_${idx + 1}`;
+};
+
+const emptyClientForm = (stages = [], customFields = []) => {
+  const customValues = {};
+  customFields.forEach((f) => {
+    if (f.dataType === 'boolean') customValues[f.key] = false;
+    else customValues[f.key] = f.defaultValue ?? '';
+  });
+  return {
+    clientName: '',
+    companyName: '',
+    email: '',
+    phone: '',
+    stage: stages[0]?.key || 'lead',
+    estimatedValue: '',
+    notes: '',
+    customValues,
+  };
+};
+
+export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpdated }) => {
+  const { t, formatCurrency, formatDate } = useLanguage();
+  const toast = useToast();
+
+  const [project, setProject] = useState(initialProject);
+  const [clients, setClients] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState('clients'); // clients | schema | team
+  const [viewMode, setViewMode] = useState('kanban'); // kanban | table
+  const [search, setSearch] = useState('');
+  const [stageFilter, setStageFilter] = useState('');
+
+  // Client modals & drawer
+  const [isClientModalOpen, setIsClientModalOpen] = useState(false);
+  const [editingClient, setEditingClient] = useState(null);
+  const [clientForm, setClientForm] = useState(() =>
+    emptyClientForm(initialProject.clientStages, initialProject.customFields)
+  );
+  const [savingClient, setSavingClient] = useState(false);
+  const [detailClient, setDetailClient] = useState(null);
+  const [deleteClientId, setDeleteClientId] = useState(null);
+
+  // Schema builder state
+  const [stagesDraft, setStagesDraft] = useState(initialProject.clientStages || []);
+  const [fieldsDraft, setFieldsDraft] = useState(
+    (initialProject.customFields || []).map((f) => ({
+      ...f,
+      optionsText: Array.isArray(f.options) ? f.options.join(', ') : '',
+    }))
+  );
+  const [savingSchema, setSavingSchema] = useState(false);
+
+  // Team & invite state
+  const [usersList, setUsersList] = useState([]);
+  const [memberToAdd, setMemberToAdd] = useState('');
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState('member');
+  const [inviting, setInviting] = useState(false);
+
+  const loadWorkspace = useCallback(async () => {
+    try {
+      setLoading(true);
+      const [projRes, clientsRes] = await Promise.all([
+        projectsApi.getById(initialProject._id),
+        projectsApi.getClients(initialProject._id),
+      ]);
+      if (projRes.success && projRes.data) {
+        setProject(projRes.data);
+        setStagesDraft(projRes.data.clientStages || []);
+        setFieldsDraft(
+          (projRes.data.customFields || []).map((f) => ({
+            ...f,
+            optionsText: Array.isArray(f.options) ? f.options.join(', ') : '',
+          }))
+        );
+        onProjectUpdated?.(projRes.data);
+      }
+      if (clientsRes.success) {
+        setClients(clientsRes.data || []);
+      }
+    } catch (err) {
+      toast.error(err.message || 'Failed to load project workspace');
+    } finally {
+      setLoading(false);
+    }
+  }, [initialProject._id, onProjectUpdated, toast]);
+
+  useEffect(() => {
+    loadWorkspace();
+  }, [loadWorkspace]);
+
+  useEffect(() => {
+    if (activeTab === 'team' && usersList.length === 0) {
+      usersApi
+        .getAll()
+        .then((res) => {
+          if (res.success) setUsersList(res.data || []);
+        })
+        .catch(() => {});
+    }
+  }, [activeTab, usersList.length]);
+
+  const stages = project?.clientStages || [];
+  const customFields = project?.customFields || [];
+
+  const filteredClients = clients.filter((c) => {
+    if (stageFilter && c.stage !== stageFilter) return false;
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      const matchCore =
+        c.clientName?.toLowerCase().includes(q) ||
+        c.companyName?.toLowerCase().includes(q) ||
+        c.email?.toLowerCase().includes(q) ||
+        c.phone?.toLowerCase().includes(q);
+      const matchCustom = Object.values(c.customValues || {}).some((v) =>
+        String(v ?? '').toLowerCase().includes(q)
+      );
+      return matchCore || matchCustom;
+    }
+    return true;
+  });
+
+  const openAddClient = (defaultStageKey) => {
+    setEditingClient(null);
+    const initial = emptyClientForm(stages, customFields);
+    if (defaultStageKey) initial.stage = defaultStageKey;
+    setClientForm(initial);
+    setIsClientModalOpen(true);
+  };
+
+  const openEditClient = (client) => {
+    setEditingClient(client);
+    const customValues = {};
+    customFields.forEach((f) => {
+      const val = client.customValues?.[f.key];
+      if (f.dataType === 'boolean') customValues[f.key] = Boolean(val);
+      else customValues[f.key] = val ?? '';
+    });
+    setClientForm({
+      clientName: client.clientName || '',
+      companyName: client.companyName || '',
+      email: client.email || '',
+      phone: client.phone || '',
+      stage: client.stage || stages[0]?.key || 'lead',
+      estimatedValue: client.estimatedValue ?? '',
+      notes: client.notes || '',
+      customValues,
+    });
+    setIsClientModalOpen(true);
+  };
+
+  const handleSaveClient = async (e) => {
+    e.preventDefault();
+    setSavingClient(true);
+    try {
+      const payload = {
+        ...clientForm,
+        estimatedValue: clientForm.estimatedValue ? Number(clientForm.estimatedValue) : 0,
+      };
+      if (editingClient) {
+        const res = await clientsApi.update(editingClient._id, payload);
+        if (res.success) {
+          toast.success('Client updated');
+          setIsClientModalOpen(false);
+          loadWorkspace();
+        }
+      } else {
+        const res = await projectsApi.createClient(project._id, payload);
+        if (res.success) {
+          toast.success('Client added to project');
+          setIsClientModalOpen(false);
+          loadWorkspace();
+        }
+      }
+    } catch (err) {
+      toast.error(err.message || 'Failed to save client');
+    } finally {
+      setSavingClient(false);
+    }
+  };
+
+  const handleMoveStage = async (clientId, newStage) => {
+    try {
+      setClients((prev) => prev.map((c) => (c._id === clientId ? { ...c, stage: newStage } : c)));
+      await projectsApi.updateClientStage(project._id, clientId, newStage);
+      toast.success('Stage updated');
+    } catch (err) {
+      toast.error(err.message || 'Failed to move stage');
+      loadWorkspace();
+    }
+  };
+
+  const handleDeleteClient = async () => {
+    if (!deleteClientId) return;
+    try {
+      await clientsApi.delete(deleteClientId);
+      toast.success(t('deletedSuccessfully'));
+      setDeleteClientId(null);
+      if (detailClient?._id === deleteClientId) setDetailClient(null);
+      loadWorkspace();
+    } catch (err) {
+      toast.error(err.message || 'Failed to delete client');
+    }
+  };
+
+  // Schema Builder Actions
+  const addStageDraft = () => {
+    const idx = stagesDraft.length;
+    setStagesDraft((prev) => [
+      ...prev,
+      {
+        key: `stage_${idx + 1}`,
+        label: `Stage ${idx + 1}`,
+        color: STAGE_COLORS[idx % STAGE_COLORS.length],
+        order: idx,
+      },
+    ]);
+  };
+
+  const updateStageDraft = (index, patch) => {
+    setStagesDraft((prev) =>
+      prev.map((s, i) => {
+        if (i !== index) return s;
+        const updated = { ...s, ...patch };
+        if (patch.label !== undefined && !s._customKeyEdited) {
+          updated.key = slugify(patch.label, 'stage', i);
+        }
+        return updated;
+      })
+    );
+  };
+
+  const moveStageDraft = (index, dir) => {
+    const target = index + dir;
+    if (target < 0 || target >= stagesDraft.length) return;
+    const copy = [...stagesDraft];
+    [copy[index], copy[target]] = [copy[target], copy[index]];
+    setStagesDraft(copy.map((s, i) => ({ ...s, order: i })));
+  };
+
+  const removeStageDraft = (index) => {
+    if (stagesDraft.length <= 1) {
+      toast.error('At least one stage is required');
+      return;
+    }
+    setStagesDraft((prev) => prev.filter((_, i) => i !== index).map((s, i) => ({ ...s, order: i })));
+  };
+
+  const addFieldDraft = () => {
+    const idx = fieldsDraft.length;
+    setFieldsDraft((prev) => [
+      ...prev,
+      {
+        key: `field_${idx + 1}`,
+        label: '',
+        dataType: 'text',
+        required: false,
+        options: [],
+        optionsText: '',
+        placeholder: '',
+        order: idx,
+      },
+    ]);
+  };
+
+  const updateFieldDraft = (index, patch) => {
+    setFieldsDraft((prev) =>
+      prev.map((f, i) => {
+        if (i !== index) return f;
+        const updated = { ...f, ...patch };
+        if (patch.label !== undefined) {
+          updated.key = slugify(patch.label, 'field', i);
+        }
+        return updated;
+      })
+    );
+  };
+
+  const moveFieldDraft = (index, dir) => {
+    const target = index + dir;
+    if (target < 0 || target >= fieldsDraft.length) return;
+    const copy = [...fieldsDraft];
+    [copy[index], copy[target]] = [copy[target], copy[index]];
+    setFieldsDraft(copy.map((f, i) => ({ ...f, order: i })));
+  };
+
+  const removeFieldDraft = (index) => {
+    setFieldsDraft((prev) => prev.filter((_, i) => i !== index).map((f, i) => ({ ...f, order: i })));
+  };
+
+  const handleSaveSchema = async () => {
+    setSavingSchema(true);
+    try {
+      const cleanedStages = stagesDraft
+        .filter((s) => s.label?.trim())
+        .map((s, i) => ({
+          key: slugify(s.key || s.label, 'stage', i),
+          label: s.label.trim(),
+          color: s.color || '#6366f1',
+          order: i,
+        }));
+
+      const cleanedFields = fieldsDraft
+        .filter((f) => f.label?.trim())
+        .map((f, i) => ({
+          key: slugify(f.key || f.label, 'field', i),
+          label: f.label.trim(),
+          dataType: f.dataType || 'text',
+          required: Boolean(f.required),
+          placeholder: f.placeholder || '',
+          options:
+            f.dataType === 'select'
+              ? String(f.optionsText || '')
+                  .split(',')
+                  .map((o) => o.trim())
+                  .filter(Boolean)
+              : [],
+          order: i,
+        }));
+
+      const res = await projectsApi.updateSchema(project._id, {
+        clientStages: cleanedStages,
+        customFields: cleanedFields,
+      });
+
+      if (res.success) {
+        toast.success('Project stages & custom fields saved');
+        await loadWorkspace();
+      }
+    } catch (err) {
+      toast.error(err.message || 'Failed to save schema');
+    } finally {
+      setSavingSchema(false);
+    }
+  };
+
+  const handleAddMember = async () => {
+    if (!memberToAdd) return;
+    try {
+      await projectsApi.addMember(project._id, memberToAdd);
+      toast.success('Team member added');
+      setMemberToAdd('');
+      loadWorkspace();
+    } catch (err) {
+      toast.error(err.message || 'Failed to add member');
+    }
+  };
+
+  const handleRemoveMember = async (userId) => {
+    try {
+      await projectsApi.removeMember(project._id, userId);
+      toast.success('Team member removed');
+      loadWorkspace();
+    } catch (err) {
+      toast.error(err.message || 'Failed to remove member');
+    }
+  };
+
+  const handleInviteToProject = async (e) => {
+    e.preventDefault();
+    setInviting(true);
+    try {
+      const res = await invitationsApi.create({
+        email: inviteEmail,
+        role: inviteRole,
+        project: project._id,
+      });
+      if (res.success) {
+        toast.success(`Invitation sent to ${inviteEmail}`);
+        setInviteEmail('');
+      }
+    } catch (err) {
+      toast.error(err.message || 'Failed to send invitation');
+    } finally {
+      setInviting(false);
+    }
+  };
+
+  const renderCustomFieldInput = (field) => {
+    const val = clientForm.customValues?.[field.key];
+    const setVal = (newVal) =>
+      setClientForm((prev) => ({
+        ...prev,
+        customValues: { ...prev.customValues, [field.key]: newVal },
+      }));
+
+    switch (field.dataType) {
+      case 'textarea':
+        return (
+          <textarea
+            rows={3}
+            required={field.required}
+            value={val ?? ''}
+            onChange={(e) => setVal(e.target.value)}
+            placeholder={field.placeholder || ''}
+            className="crm-input"
+          />
+        );
+      case 'number':
+      case 'currency':
+        return (
+          <input
+            type="number"
+            step="any"
+            required={field.required}
+            value={val ?? ''}
+            onChange={(e) => setVal(e.target.value)}
+            placeholder={field.placeholder || '0'}
+            className="crm-input"
+          />
+        );
+      case 'date':
+        return (
+          <input
+            type="date"
+            required={field.required}
+            value={val ?? ''}
+            onChange={(e) => setVal(e.target.value)}
+            className="crm-input"
+          />
+        );
+      case 'email':
+        return (
+          <input
+            type="email"
+            required={field.required}
+            value={val ?? ''}
+            onChange={(e) => setVal(e.target.value)}
+            placeholder={field.placeholder || 'name@company.com'}
+            className="crm-input"
+          />
+        );
+      case 'phone':
+        return (
+          <input
+            type="tel"
+            required={field.required}
+            value={val ?? ''}
+            onChange={(e) => setVal(e.target.value)}
+            placeholder={field.placeholder || '+251 ...'}
+            className="crm-input"
+          />
+        );
+      case 'url':
+        return (
+          <input
+            type="url"
+            required={field.required}
+            value={val ?? ''}
+            onChange={(e) => setVal(e.target.value)}
+            placeholder={field.placeholder || 'https://...'}
+            className="crm-input"
+          />
+        );
+      case 'select':
+        return (
+          <select
+            required={field.required}
+            value={val ?? ''}
+            onChange={(e) => setVal(e.target.value)}
+            className="crm-input"
+          >
+            <option value="">Select {field.label}...</option>
+            {(field.options || []).map((opt) => (
+              <option key={opt} value={opt}>
+                {opt}
+              </option>
+            ))}
+          </select>
+        );
+      case 'boolean':
+        return (
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', paddingTop: '0.35rem' }}>
+            <input
+              type="checkbox"
+              checked={Boolean(val)}
+              onChange={(e) => setVal(e.target.checked)}
+            />
+            <span style={{ fontSize: '0.88rem', color: 'var(--text-main)' }}>
+              {field.placeholder || 'Yes'}
+            </span>
+          </label>
+        );
+      default:
+        return (
+          <input
+            type="text"
+            required={field.required}
+            value={val ?? ''}
+            onChange={(e) => setVal(e.target.value)}
+            placeholder={field.placeholder || ''}
+            className="crm-input"
+          />
+        );
+    }
+  };
+
+  const formatCustomVal = (field, raw) => {
+    if (raw === undefined || raw === null || raw === '') return '—';
+    if (field.dataType === 'boolean') return raw ? 'Yes' : 'No';
+    if (field.dataType === 'currency') return formatCurrency(Number(raw) || 0);
+    if (field.dataType === 'date') return formatDate(raw);
+    return String(raw);
+  };
+
+  return (
+    <div style={{ padding: '1.5rem', maxWidth: '1440px', margin: '0 auto' }}>
+      {/* Top Project Header */}
+      <div
+        className="crm-card"
+        style={{
+          padding: '1.25rem 1.5rem',
+          marginBottom: '1.25rem',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '1rem',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.9rem', minWidth: 0 }}>
+          <button
+            type="button"
+            onClick={onBack}
+            className="crm-btn crm-btn-secondary crm-btn-icon"
+            title="Back to Projects"
+          >
+            <ArrowLeft size={18} />
+          </button>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '1.35rem', fontWeight: 700, margin: 0 }}>
+                {project.projectName}
+              </h1>
+              <span
+                style={{
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  padding: '0.2rem 0.55rem',
+                  borderRadius: '6px',
+                  backgroundColor: 'var(--bg-muted)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                {project.projectCode}
+              </span>
+              <StatusBadge status={project.status} />
+              <PriorityBadge priority={project.priority} />
+            </div>
+            <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+              {clients.length} clients · {stages.length} custom stages · {customFields.length} custom fields
+            </p>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setActiveTab('schema')}
+            className="crm-btn crm-btn-secondary"
+          >
+            <Sliders size={16} />
+            <span>Customize Stages & Fields</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openAddClient()}
+            className="crm-btn crm-btn-primary"
+          >
+            <Plus size={17} />
+            <span>Add Client</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem', flexWrap: 'wrap' }}>
+        {[
+          { id: 'clients', label: `Clients (${clients.length})`, icon: Building2 },
+          { id: 'schema', label: 'Stages & Custom Fields', icon: Sliders },
+          { id: 'team', label: `Team (${project.teamMembers?.length || 0})`, icon: Users },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`crm-btn ${active ? 'crm-btn-primary' : 'crm-btn-secondary'}`}
+            >
+              <Icon size={16} />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: CLIENTS PIPELINE */}
+      {activeTab === 'clients' && (
+        <div>
+          <div
+            className="crm-card"
+            style={{
+              padding: '0.9rem 1rem',
+              marginBottom: '1rem',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flex: 1, minWidth: '220px', flexWrap: 'wrap' }}>
+              <div style={{ position: 'relative', flex: 1, minWidth: '200px', maxWidth: '340px' }}>
+                <Search
+                  size={16}
+                  style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
+                />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search clients or custom fields..."
+                  className="crm-input"
+                  style={{ paddingLeft: '2.2rem' }}
+                />
+              </div>
+
+              <select
+                value={stageFilter}
+                onChange={(e) => setStageFilter(e.target.value)}
+                className="crm-input"
+                style={{ width: 'auto', minWidth: '160px' }}
+              >
+                <option value="">All Stages</option>
+                {stages.map((s) => (
+                  <option key={s.key} value={s.key}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div style={{ display: 'flex', gap: '0.35rem' }}>
+              <button
+                type="button"
+                onClick={() => setViewMode('kanban')}
+                className={`crm-btn crm-btn-icon ${viewMode === 'kanban' ? 'crm-btn-primary' : 'crm-btn-secondary'}`}
+                title="Kanban by Stage"
+              >
+                <LayoutGrid size={17} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                className={`crm-btn crm-btn-icon ${viewMode === 'table' ? 'crm-btn-primary' : 'crm-btn-secondary'}`}
+                title="Table View"
+              >
+                <List size={17} />
+              </button>
+            </div>
+          </div>
+
+          {loading ? (
+            <div className="crm-card" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+              {t('loading')}
+            </div>
+          ) : viewMode === 'kanban' ? (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: `repeat(${Math.max(stages.length, 1)}, minmax(270px, 1fr))`,
+                gap: '1rem',
+                overflowX: 'auto',
+                paddingBottom: '0.5rem',
+              }}
+            >
+              {stages.map((stage) => {
+                const stageClients = filteredClients.filter((c) => c.stage === stage.key);
+                return (
+                  <div
+                    key={stage.key}
+                    className="crm-card"
+                    style={{
+                      padding: '0.85rem',
+                      backgroundColor: 'var(--bg-muted)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.75rem',
+                      minHeight: '340px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <span
+                          style={{
+                            width: '10px',
+                            height: '10px',
+                            borderRadius: '50%',
+                            backgroundColor: stage.color || '#6366f1',
+                          }}
+                        />
+                        <strong style={{ fontSize: '0.9rem', color: 'var(--text-main)' }}>{stage.label}</strong>
+                        <span
+                          style={{
+                            fontSize: '0.74rem',
+                            fontWeight: 700,
+                            padding: '0.1rem 0.45rem',
+                            borderRadius: '999px',
+                            backgroundColor: 'var(--bg-surface)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          {stageClients.length}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openAddClient(stage.key)}
+                        className="crm-btn crm-btn-ghost crm-btn-icon"
+                        title={`Add client to ${stage.label}`}
+                      >
+                        <Plus size={15} />
+                      </button>
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                      {stageClients.map((client) => (
+                        <div
+                          key={client._id}
+                          className="crm-card"
+                          style={{ padding: '0.9rem', backgroundColor: 'var(--bg-surface)' }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
+                            <div
+                              onClick={() => setDetailClient(client)}
+                              style={{ cursor: 'pointer', minWidth: 0, flex: 1 }}
+                            >
+                              <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--text-main)' }}>
+                                {client.clientName}
+                              </div>
+                              {client.companyName && (
+                                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                  {client.companyName}
+                                </div>
+                              )}
+                            </div>
+                            <div style={{ display: 'flex', gap: '0.2rem' }}>
+                              <button
+                                type="button"
+                                onClick={() => openEditClient(client)}
+                                className="crm-btn crm-btn-ghost crm-btn-icon"
+                                title="Edit client"
+                              >
+                                <Edit size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteClientId(client._id)}
+                                className="crm-btn crm-btn-ghost crm-btn-icon"
+                                style={{ color: 'var(--danger)' }}
+                                title="Delete client"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </div>
+
+                          {(client.email || client.phone) && (
+                            <div style={{ marginTop: '0.5rem', fontSize: '0.76rem', color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
+                              {client.email && (
+                                <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                                  <Mail size={12} /> {client.email}
+                                </span>
+                              )}
+                              {client.phone && (
+                                <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                                  <Phone size={12} /> {client.phone}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {customFields.length > 0 && (
+                            <div style={{ marginTop: '0.6rem', display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                              {customFields.slice(0, 3).map((f) => {
+                                const v = client.customValues?.[f.key];
+                                if (v === undefined || v === null || v === '') return null;
+                                return (
+                                  <span
+                                    key={f.key}
+                                    style={{
+                                      fontSize: '0.7rem',
+                                      padding: '0.15rem 0.45rem',
+                                      borderRadius: '6px',
+                                      backgroundColor: 'var(--bg-muted)',
+                                      color: 'var(--text-secondary)',
+                                    }}
+                                  >
+                                    {f.label}: <strong>{formatCustomVal(f, v)}</strong>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          <div style={{ marginTop: '0.65rem', paddingTop: '0.55rem', borderTop: '1px solid var(--border-color)' }}>
+                            <select
+                              value={client.stage}
+                              onChange={(e) => handleMoveStage(client._id, e.target.value)}
+                              className="crm-input"
+                              style={{ fontSize: '0.76rem', padding: '0.3rem 0.5rem' }}
+                            >
+                              {stages.map((s) => (
+                                <option key={s.key} value={s.key}>
+                                  Stage: {s.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      ))}
+                      {stageClients.length === 0 && (
+                        <div style={{ textAlign: 'center', padding: '1.5rem 0.5rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                          No clients in {stage.label}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : filteredClients.length === 0 ? (
+            <EmptyState
+              icon={Building2}
+              title="No clients in this project yet"
+              description="Add your first client to this project or customize your stages and fields."
+              action={
+                <button type="button" onClick={() => openAddClient()} className="crm-btn crm-btn-primary">
+                  <Plus size={16} /> Add Client
+                </button>
+              }
+            />
+          ) : (
+            <div className="crm-card" style={{ overflowX: 'auto' }}>
+              <table className="crm-table">
+                <thead>
+                  <tr>
+                    <th>Client</th>
+                    <th>Contact</th>
+                    <th>Stage</th>
+                    {customFields.map((f) => (
+                      <th key={f.key}>{f.label}</th>
+                    ))}
+                    <th style={{ textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredClients.map((client) => (
+                    <tr key={client._id}>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{client.clientName}</div>
+                        {client.companyName && (
+                          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{client.companyName}</div>
+                        )}
+                      </td>
+                      <td>
+                        <div style={{ fontSize: '0.82rem' }}>{client.email || '—'}</div>
+                        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{client.phone || ''}</div>
+                      </td>
+                      <td>
+                        <select
+                          value={client.stage}
+                          onChange={(e) => handleMoveStage(client._id, e.target.value)}
+                          className="crm-input"
+                          style={{ fontSize: '0.8rem', padding: '0.3rem 0.5rem', width: 'auto' }}
+                        >
+                          {stages.map((s) => (
+                            <option key={s.key} value={s.key}>
+                              {s.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      {customFields.map((f) => (
+                        <td key={f.key} style={{ fontSize: '0.83rem' }}>
+                          {formatCustomVal(f, client.customValues?.[f.key])}
+                        </td>
+                      ))}
+                      <td style={{ textAlign: 'right' }}>
+                        <div style={{ display: 'inline-flex', gap: '0.25rem' }}>
+                          <button type="button" onClick={() => setDetailClient(client)} className="crm-btn crm-btn-ghost crm-btn-icon" title="View">
+                            <Eye size={15} />
+                          </button>
+                          <button type="button" onClick={() => openEditClient(client)} className="crm-btn crm-btn-ghost crm-btn-icon" title="Edit">
+                            <Edit size={15} />
+                          </button>
+                          <button type="button" onClick={() => setDeleteClientId(client._id)} className="crm-btn crm-btn-ghost crm-btn-icon" style={{ color: 'var(--danger)' }} title="Delete">
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: CUSTOM STAGES & CUSTOM FIELDS SCHEMA BUILDER */}
+      {activeTab === 'schema' && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '1.25rem' }}>
+          {/* Custom Stages */}
+          <div className="crm-card" style={{ padding: '1.25rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700 }}>Custom Client Stages</h3>
+                <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                  Define the pipeline stages for clients in this project.
+                </p>
+              </div>
+              <button type="button" onClick={addStageDraft} className="crm-btn crm-btn-secondary">
+                <Plus size={15} /> Add Stage
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+              {stagesDraft.map((stage, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    padding: '0.6rem',
+                    borderRadius: '10px',
+                    border: '1px solid var(--border-color)',
+                    backgroundColor: 'var(--bg-muted)',
+                  }}
+                >
+                  <input
+                    type="color"
+                    value={stage.color || '#6366f1'}
+                    onChange={(e) => updateStageDraft(idx, { color: e.target.value })}
+                    style={{ width: '34px', height: '34px', border: 'none', background: 'none', cursor: 'pointer', padding: 0 }}
+                    title="Stage color"
+                  />
+                  <input
+                    type="text"
+                    value={stage.label}
+                    onChange={(e) => updateStageDraft(idx, { label: e.target.value })}
+                    placeholder="Stage name (e.g. Discovery)"
+                    className="crm-input"
+                    style={{ flex: 1 }}
+                  />
+                  <button type="button" onClick={() => moveStageDraft(idx, -1)} className="crm-btn crm-btn-ghost crm-btn-icon" title="Move up">
+                    <ArrowUp size={14} />
+                  </button>
+                  <button type="button" onClick={() => moveStageDraft(idx, 1)} className="crm-btn crm-btn-ghost crm-btn-icon" title="Move down">
+                    <ArrowDown size={14} />
+                  </button>
+                  <button type="button" onClick={() => removeStageDraft(idx)} className="crm-btn crm-btn-ghost crm-btn-icon" style={{ color: 'var(--danger)' }} title="Remove">
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Custom Fields */}
+          <div className="crm-card" style={{ padding: '1.25rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700 }}>Custom Client Fields</h3>
+                <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                  Add custom fields and datatypes collected for each client in this project.
+                </p>
+              </div>
+              <button type="button" onClick={addFieldDraft} className="crm-btn crm-btn-secondary">
+                <Plus size={15} /> Add Field
+              </button>
+            </div>
+
+            {fieldsDraft.length === 0 ? (
+              <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem', border: '1px dashed var(--border-color)', borderRadius: '10px' }}>
+                No custom fields yet. Click "Add Field" to define custom datatypes (e.g. Budget, Industry, Contract Date).
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                {fieldsDraft.map((field, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      padding: '0.75rem',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-color)',
+                      backgroundColor: 'var(--bg-muted)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.5rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <input
+                        type="text"
+                        value={field.label}
+                        onChange={(e) => updateFieldDraft(idx, { label: e.target.value })}
+                        placeholder="Field label (e.g. Monthly Budget)"
+                        className="crm-input"
+                        style={{ flex: 2, minWidth: '150px' }}
+                      />
+                      <select
+                        value={field.dataType}
+                        onChange={(e) => updateFieldDraft(idx, { dataType: e.target.value })}
+                        className="crm-input"
+                        style={{ flex: 1, minWidth: '130px' }}
+                      >
+                        {DATA_TYPE_OPTIONS.map((dt) => (
+                          <option key={dt.value} value={dt.value}>
+                            {dt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button type="button" onClick={() => moveFieldDraft(idx, -1)} className="crm-btn crm-btn-ghost crm-btn-icon">
+                        <ArrowUp size={14} />
+                      </button>
+                      <button type="button" onClick={() => moveFieldDraft(idx, 1)} className="crm-btn crm-btn-ghost crm-btn-icon">
+                        <ArrowDown size={14} />
+                      </button>
+                      <button type="button" onClick={() => removeFieldDraft(idx)} className="crm-btn crm-btn-ghost crm-btn-icon" style={{ color: 'var(--danger)' }}>
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '0.65rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <input
+                        type="text"
+                        value={field.placeholder || ''}
+                        onChange={(e) => updateFieldDraft(idx, { placeholder: e.target.value })}
+                        placeholder="Placeholder (optional)"
+                        className="crm-input"
+                        style={{ flex: 1, minWidth: '140px', fontSize: '0.82rem' }}
+                      />
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.82rem', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(field.required)}
+                          onChange={(e) => updateFieldDraft(idx, { required: e.target.checked })}
+                        />
+                        Required
+                      </label>
+                    </div>
+
+                    {field.dataType === 'select' && (
+                      <input
+                        type="text"
+                        value={field.optionsText || ''}
+                        onChange={(e) => updateFieldDraft(idx, { optionsText: e.target.value })}
+                        placeholder="Dropdown options (comma separated, e.g. Starter, Pro, Enterprise)"
+                        className="crm-input"
+                        style={{ fontSize: '0.82rem' }}
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              onClick={handleSaveSchema}
+              disabled={savingSchema}
+              className="crm-btn crm-btn-primary"
+              style={{ padding: '0.7rem 1.4rem' }}
+            >
+              <Save size={16} />
+              <span>{savingSchema ? 'Saving...' : 'Save Stages & Custom Fields'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: TEAM & INVITE */}
+      {activeTab === 'team' && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.25rem' }}>
+          <div className="crm-card" style={{ padding: '1.25rem' }}>
+            <h3 style={{ margin: '0 0 1rem 0', fontSize: '1.05rem', fontWeight: 700 }}>Project Team Members</h3>
+            <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
+              <select
+                value={memberToAdd}
+                onChange={(e) => setMemberToAdd(e.target.value)}
+                className="crm-input"
+                style={{ flex: 1 }}
+              >
+                <option value="">Select workspace user...</option>
+                {usersList.map((u) => (
+                  <option key={u._id} value={u._id}>
+                    {u.firstName} {u.lastName} ({u.email})
+                  </option>
+                ))}
+              </select>
+              <button type="button" onClick={handleAddMember} className="crm-btn crm-btn-primary">
+                Add
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+              {(project.teamMembers || []).length === 0 ? (
+                <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>No team members assigned yet.</p>
+              ) : (
+                project.teamMembers.map((m) => {
+                  const u = m.user || m;
+                  return (
+                    <div
+                      key={u._id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '0.6rem 0.75rem',
+                        borderRadius: '10px',
+                        border: '1px solid var(--border-color)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                        <Avatar name={`${u.firstName || ''} ${u.lastName || ''}`} src={u.avatar} size="sm" />
+                        <div>
+                          <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>
+                            {u.firstName} {u.lastName}
+                          </div>
+                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{u.email}</div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveMember(u._id)}
+                        className="crm-btn crm-btn-ghost crm-btn-icon"
+                        style={{ color: 'var(--danger)' }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          <div className="crm-card" style={{ padding: '1.25rem' }}>
+            <h3 style={{ margin: '0 0 0.4rem 0', fontSize: '1.05rem', fontWeight: 700 }}>Invite Collaborator to Project</h3>
+            <p style={{ margin: '0 0 1rem 0', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+              Send an invitation link. When accepted, they will automatically join this project.
+            </p>
+            <form onSubmit={handleInviteToProject} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+              <div>
+                <label className="crm-label">Email Address *</label>
+                <input
+                  type="email"
+                  required
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  placeholder="teammate@company.com"
+                  className="crm-input"
+                />
+              </div>
+              <div>
+                <label className="crm-label">Role</label>
+                <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} className="crm-input">
+                  <option value="member">Member</option>
+                  <option value="sales">Sales</option>
+                  <option value="developer">Developer</option>
+                  <option value="manager">Manager</option>
+                </select>
+              </div>
+              <button type="submit" disabled={inviting} className="crm-btn crm-btn-primary">
+                <UserPlus size={16} />
+                <span>{inviting ? 'Sending...' : 'Send Project Invitation'}</span>
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Client Modal */}
+      <Modal
+        isOpen={isClientModalOpen}
+        onClose={() => setIsClientModalOpen(false)}
+        title={editingClient ? `Edit Client · ${project.projectName}` : `Add Client to ${project.projectName}`}
+        size="lg"
+      >
+        <form onSubmit={handleSaveClient} style={{ display: 'flex', flexDirection: 'column', gap: '0.95rem' }}>
+          <div className="crm-form-grid">
+            <div>
+              <label className="crm-label">Client Name *</label>
+              <input
+                type="text"
+                required
+                value={clientForm.clientName}
+                onChange={(e) => setClientForm({ ...clientForm, clientName: e.target.value })}
+                placeholder="e.g. Acme Corp / Sara Tesfaye"
+                className="crm-input"
+              />
+            </div>
+            <div>
+              <label className="crm-label">Company Name</label>
+              <input
+                type="text"
+                value={clientForm.companyName}
+                onChange={(e) => setClientForm({ ...clientForm, companyName: e.target.value })}
+                placeholder="Optional"
+                className="crm-input"
+              />
+            </div>
+          </div>
+
+          <div className="crm-form-grid">
+            <div>
+              <label className="crm-label">Email</label>
+              <input
+                type="email"
+                value={clientForm.email}
+                onChange={(e) => setClientForm({ ...clientForm, email: e.target.value })}
+                placeholder="client@company.com"
+                className="crm-input"
+              />
+            </div>
+            <div>
+              <label className="crm-label">Phone</label>
+              <input
+                type="text"
+                value={clientForm.phone}
+                onChange={(e) => setClientForm({ ...clientForm, phone: e.target.value })}
+                placeholder="+251 911 ..."
+                className="crm-input"
+              />
+            </div>
+          </div>
+
+          <div className="crm-form-grid">
+            <div>
+              <label className="crm-label">Stage *</label>
+              <select
+                value={clientForm.stage}
+                onChange={(e) => setClientForm({ ...clientForm, stage: e.target.value })}
+                className="crm-input"
+              >
+                {stages.map((s) => (
+                  <option key={s.key} value={s.key}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="crm-label">Estimated Value</label>
+              <input
+                type="number"
+                min="0"
+                value={clientForm.estimatedValue}
+                onChange={(e) => setClientForm({ ...clientForm, estimatedValue: e.target.value })}
+                placeholder="0"
+                className="crm-input"
+              />
+            </div>
+          </div>
+
+          {customFields.length > 0 && (
+            <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '0.85rem' }}>
+              <div style={{ fontSize: '0.8rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
+                Project Custom Fields
+              </div>
+              <div className="crm-form-grid">
+                {customFields.map((field) => (
+                  <div key={field.key} style={field.dataType === 'textarea' ? { gridColumn: '1 / -1' } : undefined}>
+                    <label className="crm-label">
+                      {field.label} {field.required ? '*' : ''}
+                    </label>
+                    {renderCustomFieldInput(field)}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label className="crm-label">Notes</label>
+            <textarea
+              rows={2}
+              value={clientForm.notes}
+              onChange={(e) => setClientForm({ ...clientForm, notes: e.target.value })}
+              placeholder="Additional notes..."
+              className="crm-input"
+            />
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', marginTop: '0.35rem' }}>
+            <button type="button" onClick={() => setIsClientModalOpen(false)} className="crm-btn crm-btn-secondary">
+              {t('cancel')}
+            </button>
+            <button type="submit" disabled={savingClient} className="crm-btn crm-btn-primary">
+              <Check size={16} />
+              <span>{savingClient ? 'Saving...' : editingClient ? 'Save Changes' : 'Add Client'}</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Client Detail Drawer */}
+      <Drawer
+        isOpen={Boolean(detailClient)}
+        onClose={() => setDetailClient(null)}
+        title={detailClient?.clientName || 'Client Details'}
+      >
+        {detailClient && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+                {detailClient.companyName || 'Individual / Direct'}
+              </span>
+              <span
+                style={{
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                  padding: '0.25rem 0.6rem',
+                  borderRadius: '999px',
+                  backgroundColor: 'var(--bg-muted)',
+                  color: 'var(--text-main)',
+                }}
+              >
+                {stages.find((s) => s.key === detailClient.stage)?.label || detailClient.stage}
+              </span>
+            </div>
+
+            <div className="crm-card" style={{ padding: '0.9rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+              <div><strong>Email:</strong> {detailClient.email || '—'}</div>
+              <div><strong>Phone:</strong> {detailClient.phone || '—'}</div>
+              <div><strong>Estimated Value:</strong> {formatCurrency(detailClient.estimatedValue || 0)}</div>
+              {detailClient.notes && <div><strong>Notes:</strong> {detailClient.notes}</div>}
+            </div>
+
+            {customFields.length > 0 && (
+              <div className="crm-card" style={{ padding: '0.9rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.25rem' }}>Custom Fields</div>
+                {customFields.map((f) => (
+                  <div key={f.key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.86rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.35rem' }}>
+                    <span style={{ color: 'var(--text-muted)' }}>{f.label}</span>
+                    <span style={{ fontWeight: 600 }}>{formatCustomVal(f, detailClient.customValues?.[f.key])}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = detailClient;
+                  setDetailClient(null);
+                  openEditClient(target);
+                }}
+                className="crm-btn crm-btn-primary"
+                style={{ flex: 1 }}
+              >
+                <Edit size={15} /> Edit Client
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeleteClientId(detailClient._id)}
+                className="crm-btn crm-btn-secondary"
+                style={{ color: 'var(--danger)' }}
+              >
+                <Trash2 size={15} /> Delete
+              </button>
+            </div>
+          </div>
+        )}
+      </Drawer>
+
+      <ConfirmDialog
+        isOpen={Boolean(deleteClientId)}
+        onClose={() => setDeleteClientId(null)}
+        onConfirm={handleDeleteClient}
+        title="Delete Client"
+        message="Are you sure you want to remove this client from the project?"
+      />
+    </div>
+  );
+};

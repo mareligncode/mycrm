@@ -6,6 +6,12 @@ import { DEAL_STAGES } from "../models/Deal.js";
 import Client from "../models/Client.js";
 import Project from "../models/Project.js";
 import { normalizeProjectPayload } from "../controllers/projectController.js";
+import {
+  normalizeClientStages,
+  normalizeCustomFields,
+  validateAndCoerceCustomValues,
+} from "../utils/projectSchema.js";
+import User from "../models/User.js";
 import { escapeRegex, isValidEmail, isValidObjectId, parsePagination } from "../middleware/validate.js";
 import { createRateLimiter } from "../middleware/security.js";
 import connectDB from "../config/db.js";
@@ -138,4 +144,53 @@ test("connectDB rejects immediately with a clear error when MONGO_URI is missing
   } finally {
     if (prevUri !== undefined) process.env.MONGO_URI = prevUri;
   }
+});
+
+test("Project schema normalizes custom clientStages and customFields datatypes", () => {
+  const stages = normalizeClientStages([
+    { label: "New Inquiry", color: "#6366f1" },
+    { label: "Demo Scheduled", color: "#0ea5e9" },
+  ]);
+  assert.equal(stages.length, 2);
+  assert.equal(stages[0].key, "new_inquiry");
+  assert.equal(stages[1].key, "demo_scheduled");
+
+  const fields = normalizeCustomFields([
+    { label: "Monthly Budget", dataType: "currency", required: true },
+    { label: "Plan Tier", dataType: "select", options: ["Starter", "Pro"] },
+    { label: "Active Contract", dataType: "boolean" },
+  ]);
+  assert.equal(fields.length, 3);
+  assert.equal(fields[0].key, "monthly_budget");
+  assert.equal(fields[1].dataType, "select");
+  assert.deepEqual(fields[1].options, ["Starter", "Pro"]);
+
+  const bad = validateAndCoerceCustomValues(fields, { monthly_budget: "not-a-number" });
+  assert.equal(bad.valid, false);
+  assert.ok(bad.errors.length >= 1);
+
+  const good = validateAndCoerceCustomValues(fields, {
+    monthly_budget: "1500",
+    plan_tier: "Pro",
+    active_contract: "true",
+  });
+  assert.equal(good.valid, true);
+  assert.deepEqual(good.values, {
+    monthly_budget: 1500,
+    plan_tier: "Pro",
+    active_contract: true,
+  });
+});
+
+test("User model allows Google OAuth users without a password", async () => {
+  const googleUser = new User({
+    firstName: "Sara",
+    lastName: "Bekele",
+    email: "sara.google@example.com",
+    googleId: "google-sub-123",
+    authProvider: "google",
+  });
+  await googleUser.validate();
+  assert.equal(googleUser.authProvider, "google");
+  assert.equal(await googleUser.matchPassword("anything"), false);
 });

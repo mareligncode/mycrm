@@ -8,9 +8,12 @@ import {
   addTeamMember,
   removeTeamMember,
   addAttachment,
+  updateProjectSchema,
+  getProjectClients,
+  createProjectClient,
+  updateProjectClientStage,
 } from "../controllers/projectController.js";
 import { protect } from "../middleware/auth.js";
-import { authorize } from "../middleware/roles.js";
 import { validateObjectIdParam } from "../middleware/validate.js";
 
 const router = express.Router();
@@ -25,7 +28,19 @@ router.route("/:id")
   .all(validateObjectIdParam("id"))
   .get(getProjectById)
   .put(updateProject)
-  .delete(authorize("super_admin", "admin", "manager"), deleteProject);
+  .delete(deleteProject);
+
+router.put("/:id/schema", validateObjectIdParam("id"), updateProjectSchema);
+router.route("/:id/clients")
+  .all(validateObjectIdParam("id"))
+  .get(getProjectClients)
+  .post(createProjectClient);
+router.patch(
+  "/:id/clients/:clientId/stage",
+  validateObjectIdParam("id"),
+  validateObjectIdParam("clientId"),
+  updateProjectClientStage
+);
 
 router.post("/:id/members", validateObjectIdParam("id"), addTeamMember);
 router.delete("/:id/members/:userId", validateObjectIdParam("id"), validateObjectIdParam("userId"), removeTeamMember);

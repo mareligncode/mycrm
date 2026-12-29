@@ -9,6 +9,7 @@ import { sendTelegramMessage, shouldDispatchTelegramEvent } from "../utils/teleg
 import { sendEmail, isEmailConfigured } from "../utils/emailService.js";
 import { toCsv, parseCsv } from "../utils/csv.js";
 import { escapeRegex, parsePagination } from "../middleware/validate.js";
+import { validateAndCoerceCustomValues } from "../utils/projectSchema.js";
 
 const normalizeAssignedTo = (value) => {
   if (!value) return [];
@@ -229,7 +230,31 @@ export const updateClient = async (req, res, next) => {
       updates.estimatedValue = Number(updates.estimatedValue) || 0;
     }
 
+    const projectId = updates.project || client.project;
+    if (projectId && (updates.customValues !== undefined || updates.stage !== undefined)) {
+      const project = await Project.findById(projectId).select("clientStages customFields");
+      if (project) {
+        if (updates.stage !== undefined) {
+          const validStages = new Set((project.clientStages || []).map((s) => s.key));
+          if (validStages.size > 0 && !validStages.has(updates.stage)) {
+            return res.status(400).json({ success: false, message: "Invalid stage for this project" });
+          }
+        }
+        if (updates.customValues !== undefined) {
+          const { valid, errors, values } = validateAndCoerceCustomValues(
+            project.customFields || [],
+            updates.customValues
+          );
+          if (!valid) {
+            return res.status(400).json({ success: false, message: errors.join("; ") });
+          }
+          updates.customValues = values;
+        }
+      }
+    }
+
     Object.assign(client, updates);
+    client.markModified("customValues");
     await client.save();
 
     await logActivity({
@@ -258,6 +283,12 @@ export const deleteClient = async (req, res, next) => {
     const client = await Client.findById(req.params.id);
     if (!client) {
       return res.status(404).json({ success: false, message: "Client not found" });
+    }
+
+    const isAdminOrManager = ["super_admin", "admin", "manager"].includes(req.user.role);
+    const isCreator = client.createdBy && client.createdBy.toString() === req.user._id.toString();
+    if (!isAdminOrManager && !isCreator) {
+      return res.status(403).json({ success: false, message: "Not authorized to delete this client" });
     }
 
     await Client.findByIdAndDelete(req.params.id);

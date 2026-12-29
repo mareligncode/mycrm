@@ -1,11 +1,8 @@
 import React from 'react';
 import {
   LayoutDashboard,
-  Users,
-  TrendingUp,
   Briefcase,
   CalendarCheck,
-  ShieldCheck,
   Send,
   User,
   LogOut,
@@ -27,31 +24,23 @@ export const Sidebar = ({
   setActivePage,
 }) => {
   const { t } = useLanguage();
-  const { user, logout, hasRole } = useAuth();
+  const { user, logout } = useAuth();
 
   const navGroups = [
     {
       title: 'workspace',
       items: [
         { id: 'dashboard', label: 'dashboard', icon: LayoutDashboard },
-        { id: 'clients', label: 'clients', icon: Users },
-        { id: 'followups', label: 'followUps', icon: CalendarCheck },
-      ],
-    },
-    {
-      title: 'pipelineAndDelivery',
-      items: [
-        { id: 'deals', label: 'deals', icon: TrendingUp },
         { id: 'projects', label: 'projects', icon: Briefcase },
+        { id: 'invitations', label: 'invitations', icon: Send },
+        { id: 'notifications', label: 'notifications', icon: CalendarCheck },
       ],
     },
     {
       title: 'administration',
       items: [
-        { id: 'team', label: 'team', icon: ShieldCheck, show: hasRole('super_admin', 'admin', 'manager') },
-        { id: 'telegram', label: 'telegram', icon: Send, show: hasRole('super_admin', 'admin') },
         { id: 'profile', label: 'profile', icon: User },
-      ].filter((item) => item.show === undefined || item.show),
+      ],
     },
   ];
 

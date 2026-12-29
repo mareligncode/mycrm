@@ -280,6 +280,25 @@ export const Navbar = ({ onToggleSidebar, activePage, setActivePage, onOpenComma
                   ))
                 )}
               </div>
+              <div style={{ padding: '0.6rem 1rem', borderTop: '1px solid var(--border-color)', textAlign: 'center' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowNotifications(false);
+                    setActivePage('notifications');
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--primary)',
+                    fontSize: '0.8rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  View all notifications
+                </button>
+              </div>
             </div>
           )}
         </div>

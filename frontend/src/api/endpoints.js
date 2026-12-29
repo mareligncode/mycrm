@@ -2,7 +2,9 @@ import { api } from './client.js';
 
 export const authApi = {
   login: (credentials) => api.post('/auth/login', credentials),
+  register: (data) => api.post('/auth/register', data),
   registerAdmin: (data) => api.post('/auth/register-admin', data),
+  googleAuth: (data) => api.post('/auth/google', data),
   getMe: () => api.get('/auth/me'),
   updateProfile: (data) => api.put('/auth/profile', data),
   changePassword: (data) => api.put('/auth/change-password', data),
@@ -43,7 +45,11 @@ export const projectsApi = {
   create: (data) => api.post('/projects', data),
   update: (id, data) => api.put(`/projects/${id}`, data),
   delete: (id) => api.delete(`/projects/${id}`),
-  addMember: (id, userId) => api.post(`/projects/${id}/members`, { user: userId }),
+  updateSchema: (id, data) => api.put(`/projects/${id}/schema`, data),
+  getClients: (id, params) => api.get(`/projects/${id}/clients`, params),
+  createClient: (id, data) => api.post(`/projects/${id}/clients`, data),
+  updateClientStage: (id, clientId, stage) => api.patch(`/projects/${id}/clients/${clientId}/stage`, { stage }),
+  addMember: (id, userId, responsibility) => api.post(`/projects/${id}/members`, { user: userId, responsibility }),
   removeMember: (id, userId) => api.delete(`/projects/${id}/members/${userId}`),
 };
 

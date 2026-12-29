@@ -4,6 +4,8 @@ import Project from "../models/Project.js";
 import FollowUp from "../models/FollowUp.js";
 import Activity from "../models/Activity.js";
 import User from "../models/User.js";
+import Notification from "../models/Notification.js";
+import Invitation from "../models/Invitation.js";
 import { computePipelineForecast } from "./dealController.js";
 
 // @desc    Get dashboard metrics & summaries
@@ -21,6 +23,9 @@ export const getDashboardStats = async (req, res, next) => {
       todayFollowUps,
       recentActivities,
       totalUsers,
+      unreadNotifications,
+      pendingInvitations,
+      recentProjects,
     ] = await Promise.all([
       Client.countDocuments({ isArchived: false }),
       Client.aggregate([
@@ -45,6 +50,12 @@ export const getDashboardStats = async (req, res, next) => {
         .sort({ createdAt: -1 })
         .limit(10),
       User.countDocuments({ status: "active" }),
+      Notification.countDocuments({ recipient: req.user._id, isRead: false }),
+      Invitation.countDocuments({ status: "pending", expiresAt: { $gt: new Date() } }),
+      Project.find()
+        .select("projectName projectCode status priority clients clientStages customFields createdAt")
+        .sort({ updatedAt: -1 })
+        .limit(6),
     ]);
 
     // Format aggregate results into maps
@@ -67,6 +78,8 @@ export const getDashboardStats = async (req, res, next) => {
           totalClients,
           totalProjects,
           totalUsers,
+          unreadNotifications,
+          pendingInvitations,
           pendingFollowUps,
           todayFollowUps,
           openDeals: dealsForecast.openCount,
@@ -78,6 +91,7 @@ export const getDashboardStats = async (req, res, next) => {
         clientsByStatus: clientsStatusMap,
         projectsByStatus: projectsStatusMap,
         dealsForecast,
+        recentProjects,
         recentActivities,
       },
     });

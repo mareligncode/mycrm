@@ -13,7 +13,6 @@ import {
   importClientsCsv,
 } from "../controllers/clientController.js";
 import { protect } from "../middleware/auth.js";
-import { authorize } from "../middleware/roles.js";
 import { validateObjectIdParam } from "../middleware/validate.js";
 
 const router = express.Router();
@@ -31,7 +30,7 @@ router.route("/:id")
   .all(validateObjectIdParam("id"))
   .get(getClientById)
   .put(updateClient)
-  .delete(authorize("super_admin", "admin", "manager"), deleteClient);
+  .delete(deleteClient);
 
 router.patch("/:id/archive", validateObjectIdParam("id"), toggleArchiveClient);
 router.post("/:id/contacts", validateObjectIdParam("id"), addContact);

@@ -17,6 +17,11 @@ const invitationSchema = new mongoose.Schema({
     required: true,
   },
 
+  project: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "Project",
+  },
+
   status: {
     type: String,
     enum: ["pending", "accepted", "expired", "revoked"],

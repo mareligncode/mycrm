@@ -1,8 +1,14 @@
 import Project from "../models/Project.js";
+import Client from "../models/Client.js";
 import { escapeRegex, parsePagination } from "../middleware/validate.js";
 import { logActivity } from "../utils/activityLogger.js";
 import { broadcastNotification, createNotification } from "../utils/notificationService.js";
 import { sendTelegramMessage, shouldDispatchTelegramEvent } from "../utils/telegramService.js";
+import {
+  normalizeClientStages,
+  normalizeCustomFields,
+  validateAndCoerceCustomValues,
+} from "../utils/projectSchema.js";
 
 export const normalizeProjectPayload = (body = {}) => {
   const normalized = { ...body };
@@ -45,6 +51,14 @@ export const normalizeProjectPayload = (body = {}) => {
         return null;
       })
       .filter(Boolean);
+  }
+
+  if (normalized.clientStages !== undefined) {
+    normalized.clientStages = normalizeClientStages(normalized.clientStages);
+  }
+
+  if (normalized.customFields !== undefined) {
+    normalized.customFields = normalizeCustomFields(normalized.customFields);
   }
 
   return normalized;
@@ -255,12 +269,18 @@ export const updateProject = async (req, res, next) => {
 
 // @desc    Delete project
 // @route   DELETE /api/projects/:id
-// @access  Private (admin, super_admin, manager)
+// @access  Private (creator or admin/manager)
 export const deleteProject = async (req, res, next) => {
   try {
     const project = await Project.findById(req.params.id);
     if (!project) {
       return res.status(404).json({ success: false, message: "Project not found" });
+    }
+
+    const isAdminOrManager = ["super_admin", "admin", "manager"].includes(req.user.role);
+    const isCreator = project.createdBy && project.createdBy.toString() === req.user._id.toString();
+    if (!isAdminOrManager && !isCreator) {
+      return res.status(403).json({ success: false, message: "Not authorized to delete this project" });
     }
 
     await Project.findByIdAndDelete(req.params.id);
@@ -362,6 +382,231 @@ export const addAttachment = async (req, res, next) => {
     await project.save();
 
     res.status(201).json({ success: true, data: project.attachments });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Update project's custom client stages & custom fields schema
+// @route   PUT /api/projects/:id/schema
+// @access  Private
+export const updateProjectSchema = async (req, res, next) => {
+  try {
+    const project = await Project.findById(req.params.id);
+    if (!project) {
+      return res.status(404).json({ success: false, message: "Project not found" });
+    }
+
+    if (req.body.clientStages !== undefined) {
+      project.clientStages = normalizeClientStages(req.body.clientStages);
+    }
+    if (req.body.customFields !== undefined) {
+      project.customFields = normalizeCustomFields(req.body.customFields);
+    }
+
+    await project.save();
+
+    await logActivity({
+      action: "update_project_schema",
+      description: `Updated custom stages & fields for project "${project.projectName}"`,
+      performedBy: req.user._id,
+      entityType: "project",
+      entityId: project._id,
+    });
+
+    res.status(200).json({
+      success: true,
+      data: {
+        _id: project._id,
+        clientStages: project.clientStages,
+        customFields: project.customFields,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Get all clients inside a project
+// @route   GET /api/projects/:id/clients
+// @access  Private
+export const getProjectClients = async (req, res, next) => {
+  try {
+    const project = await Project.findById(req.params.id).select(
+      "projectName projectCode clientStages customFields clients client"
+    );
+    if (!project) {
+      return res.status(404).json({ success: false, message: "Project not found" });
+    }
+
+    const { stage, search } = req.query;
+    const linkedIds = [
+      ...(Array.isArray(project.clients) ? project.clients : []),
+      ...(project.client ? [project.client] : []),
+    ];
+
+    const query = {
+      isArchived: false,
+      $or: [{ project: project._id }, ...(linkedIds.length > 0 ? [{ _id: { $in: linkedIds } }] : [])],
+    };
+
+    if (stage) query.stage = stage;
+    if (search) {
+      const safeSearch = new RegExp(escapeRegex(search), "i");
+      query.$and = [
+        {
+          $or: [
+            { clientName: safeSearch },
+            { companyName: safeSearch },
+            { email: safeSearch },
+            { phone: safeSearch },
+          ],
+        },
+      ];
+    }
+
+    const clients = await Client.find(query)
+      .populate("assignedTo", "firstName lastName email avatar")
+      .populate("createdBy", "firstName lastName email")
+      .sort({ createdAt: -1 });
+
+    res.status(200).json({
+      success: true,
+      count: clients.length,
+      data: clients,
+      schema: {
+        clientStages: project.clientStages,
+        customFields: project.customFields,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Create a client directly inside a project
+// @route   POST /api/projects/:id/clients
+// @access  Private
+export const createProjectClient = async (req, res, next) => {
+  try {
+    const project = await Project.findById(req.params.id);
+    if (!project) {
+      return res.status(404).json({ success: false, message: "Project not found" });
+    }
+
+    const {
+      clientName,
+      companyName,
+      email,
+      phone,
+      stage,
+      estimatedValue,
+      notes,
+      customValues,
+    } = req.body;
+
+    if (!clientName?.trim()) {
+      return res.status(400).json({ success: false, message: "Client name is required" });
+    }
+
+    const validStageKeys = new Set((project.clientStages || []).map((s) => s.key));
+    const resolvedStage =
+      stage && validStageKeys.has(stage)
+        ? stage
+        : project.clientStages?.[0]?.key || "lead";
+
+    const { valid, errors, values } = validateAndCoerceCustomValues(
+      project.customFields || [],
+      customValues
+    );
+    if (!valid) {
+      return res.status(400).json({ success: false, message: errors.join("; ") });
+    }
+
+    const client = await Client.create({
+      project: project._id,
+      stage: resolvedStage,
+      customValues: values,
+      clientName: clientName.trim(),
+      companyName: companyName?.trim() || undefined,
+      email: email?.trim() || undefined,
+      phone: phone?.trim() || undefined,
+      estimatedValue: estimatedValue ? Number(estimatedValue) : 0,
+      notes: notes?.trim() || undefined,
+      createdBy: req.user._id,
+    });
+
+    // Link client onto project.clients (and project.client if empty)
+    if (!project.client) project.client = client._id;
+    const alreadyLinked = (project.clients || []).some((id) => id.toString() === client._id.toString());
+    if (!alreadyLinked) {
+      project.clients.push(client._id);
+    }
+    await project.save();
+
+    await client.populate("createdBy", "firstName lastName email");
+
+    await logActivity({
+      action: "create_project_client",
+      description: `Added client "${client.clientName}" to project "${project.projectName}"`,
+      performedBy: req.user._id,
+      entityType: "client",
+      entityId: client._id,
+    });
+
+    if (project.projectManager && project.projectManager.toString() !== req.user._id.toString()) {
+      await createNotification({
+        recipient: project.projectManager,
+        title: "New Client Added to Project",
+        message: `${req.user.firstName} added "${client.clientName}" to "${project.projectName}".`,
+        type: "new_client",
+        channels: ["in_app"],
+        entityType: "project",
+        entityId: project._id,
+      });
+    }
+
+    res.status(201).json({ success: true, data: client });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Move a client to a custom stage inside a project
+// @route   PATCH /api/projects/:id/clients/:clientId/stage
+// @access  Private
+export const updateProjectClientStage = async (req, res, next) => {
+  try {
+    const project = await Project.findById(req.params.id);
+    if (!project) {
+      return res.status(404).json({ success: false, message: "Project not found" });
+    }
+
+    const { stage } = req.body;
+    const stageObj = (project.clientStages || []).find((s) => s.key === stage);
+    if (!stageObj) {
+      return res.status(400).json({ success: false, message: "Invalid stage for this project" });
+    }
+
+    const client = await Client.findById(req.params.clientId);
+    if (!client) {
+      return res.status(404).json({ success: false, message: "Client not found" });
+    }
+
+    const previousStage = client.stage;
+    client.stage = stageObj.key;
+    if (!client.project) client.project = project._id;
+    await client.save();
+
+    await logActivity({
+      action: "move_client_stage",
+      description: `Moved "${client.clientName}" from "${previousStage}" to "${stageObj.label}" in "${project.projectName}"`,
+      performedBy: req.user._id,
+      entityType: "client",
+      entityId: client._id,
+    });
+
+    res.status(200).json({ success: true, data: client });
   } catch (error) {
     next(error);
   }

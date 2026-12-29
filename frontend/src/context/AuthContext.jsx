@@ -53,6 +53,32 @@ export const AuthProvider = ({ children }) => {
     throw new Error(res.message || 'Login failed');
   };
 
+  const register = async (formData) => {
+    const res = await authApi.register(formData);
+    if (res.success && res.data) {
+      const { token: newToken, ...userData } = res.data;
+      setToken(newToken);
+      setUser(userData);
+      localStorage.setItem('crm_token', newToken);
+      localStorage.setItem('crm_user', JSON.stringify(userData));
+      return res.data;
+    }
+    throw new Error(res.message || 'Signup failed');
+  };
+
+  const loginWithGoogle = async (googlePayload) => {
+    const res = await authApi.googleAuth(googlePayload);
+    if (res.success && res.data) {
+      const { token: newToken, ...userData } = res.data;
+      setToken(newToken);
+      setUser(userData);
+      localStorage.setItem('crm_token', newToken);
+      localStorage.setItem('crm_user', JSON.stringify(userData));
+      return res.data;
+    }
+    throw new Error(res.message || 'Google authentication failed');
+  };
+
   const registerAdmin = async (adminData) => {
     const res = await authApi.registerAdmin(adminData);
     if (res.success && res.data) {
@@ -95,6 +121,8 @@ export const AuthProvider = ({ children }) => {
         loading,
         isAuthenticated: !!token && !!user,
         login,
+        register,
+        loginWithGoogle,
         registerAdmin,
         logout,
         updateUserState,

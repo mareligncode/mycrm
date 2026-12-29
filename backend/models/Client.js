@@ -9,6 +9,21 @@ const contactSchema = new mongoose.Schema({
 });
 
 const clientSchema = new mongoose.Schema({
+  project: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "Project",
+    index: true,
+  },
+  stage: {
+    type: String,
+    default: "lead",
+    trim: true,
+  },
+  customValues: {
+    type: mongoose.Schema.Types.Mixed,
+    default: {},
+  },
+
   clientName: { type: String, required: true, trim: true },
   companyName: String,
 
@@ -70,6 +85,8 @@ const clientSchema = new mongoose.Schema({
 
 clientSchema.index({ clientName: "text", companyName: "text", email: "text" });
 clientSchema.index({ status: 1, assignedTo: 1 });
+clientSchema.index({ project: 1, stage: 1 });
+clientSchema.index({ project: 1, isArchived: 1 });
 clientSchema.index({ nextFollowUpAt: 1 });
 
 export default mongoose.model("Client", clientSchema);
