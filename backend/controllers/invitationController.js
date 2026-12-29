@@ -6,55 +6,112 @@ import { logActivity } from "../utils/activityLogger.js";
 import { createNotification } from "../utils/notificationService.js";
 import { sendTelegramMessage, shouldDispatchTelegramEvent } from "../utils/telegramService.js";
 import { sendEmail, isEmailConfigured } from "../utils/emailService.js";
-import { isValidEmail } from "../middleware/validate.js";
+import { isValidEmail, isValidObjectId } from "../middleware/validate.js";
+import { canAccessProject } from "../utils/projectAccess.js";
 
-// @desc    Create and send an invitation
+const buildInviteUrls = (rawToken, email) => {
+  const query = email
+    ? `token=${rawToken}&email=${encodeURIComponent(email)}`
+    : `token=${rawToken}`;
+  const invitationUrl = `/?${query}`;
+  const appBaseUrl = (process.env.FRONTEND_URL || "").replace(/\/+$/, "");
+  const fullInviteLink = appBaseUrl ? `${appBaseUrl}${invitationUrl}` : invitationUrl;
+  return { invitationUrl, fullInviteLink };
+};
+
+// @desc    Create and send an invitation (by email or shareable link, optionally per project)
 // @route   POST /api/invitations
-// @access  Private (admin, super_admin, manager)
+// @access  Private
 export const createInvitation = async (req, res, next) => {
   try {
-    const { email, role = "member", project } = req.body;
+    const {
+      email,
+      role = "member",
+      project,
+      inviteMethod = "email",
+      maxUses = null,
+    } = req.body;
 
-    if (!email || !isValidEmail(email)) {
+    const method = inviteMethod === "link" ? "link" : "email";
+    const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+
+    if (method === "email" && (!normalizedEmail || !isValidEmail(normalizedEmail))) {
       return res.status(400).json({ success: false, message: "A valid email is required" });
     }
 
-    const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      return res.status(400).json({ success: false, message: "A user with this email already exists" });
+    let targetProject = null;
+    if (project) {
+      if (!isValidObjectId(project)) {
+        return res.status(400).json({ success: false, message: "Invalid project ID" });
+      }
+      targetProject = await Project.findById(project);
+      if (!targetProject) {
+        return res.status(404).json({ success: false, message: "Project not found" });
+      }
+      if (!canAccessProject(targetProject, req.user._id)) {
+        return res.status(403).json({ success: false, message: "Not authorized to invite to this project" });
+      }
     }
 
-    // Check if there is an active pending invitation
-    const activeInvitation = await Invitation.findOne({
-      email,
-      status: "pending",
-      expiresAt: { $gt: new Date() },
-    });
+    if (method === "email") {
+      const existingUser = await User.findOne({ email: normalizedEmail });
+      if (existingUser) {
+        return res.status(400).json({
+          success: false,
+          message: "A user with this email already exists",
+        });
+      }
 
-    if (activeInvitation) {
-      return res.status(400).json({
-        success: false,
-        message: "An active invitation for this email already exists",
-      });
+      // Check if there is an active pending invitation for this email in the same project scope
+      const dupQuery = {
+        email: normalizedEmail,
+        status: "pending",
+        expiresAt: { $gt: new Date() },
+        project: targetProject ? targetProject._id : { $in: [null, undefined] },
+      };
+      const activeInvitation = await Invitation.findOne(dupQuery);
+
+      if (activeInvitation) {
+        return res.status(400).json({
+          success: false,
+          message: targetProject
+            ? "An active invitation for this email already exists in this project"
+            : "An active invitation for this email already exists",
+        });
+      }
     }
 
     const rawToken = generateRandomToken();
     const tokenHash = hashToken(rawToken);
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
 
+    const resolvedMaxUses =
+      method === "link" && maxUses !== null && maxUses !== "" && Number(maxUses) > 0
+        ? Number(maxUses)
+        : null;
+
     const invitation = await Invitation.create({
-      email,
+      email: method === "email" ? normalizedEmail : undefined,
+      inviteMethod: method,
       role,
-      project: project || undefined,
+      project: targetProject ? targetProject._id : undefined,
       tokenHash,
       invitedBy: req.user._id,
       status: "pending",
+      maxUses: resolvedMaxUses,
       expiresAt,
     });
 
+    const scopeLabel = targetProject
+      ? `project "${targetProject.projectName}" (${targetProject.projectCode})`
+      : "workspace";
+
     await logActivity({
       action: "create_invitation",
-      description: `Invitation sent to ${email} with role ${role} by ${req.user.email}`,
+      description:
+        method === "link"
+          ? `Shareable invite link created for ${scopeLabel} with role ${role} by ${req.user.email}`
+          : `Invitation sent to ${normalizedEmail} for ${scopeLabel} with role ${role} by ${req.user.email}`,
       performedBy: req.user._id,
       entityType: "invitation",
       entityId: invitation._id,
@@ -63,32 +120,55 @@ export const createInvitation = async (req, res, next) => {
     // Telegram notification if configured
     if (await shouldDispatchTelegramEvent("newInvitation")) {
       await sendTelegramMessage(
-        `✉️ *New Invitation Sent*\n\n*To:* ${email}\n*Role:* ${role}\n*Invited By:* ${req.user.firstName} ${req.user.lastName}`
+        method === "link"
+          ? `🔗 *New Invite Link Created*\n\n*Scope:* ${scopeLabel}\n*Role:* ${role}\n*Created By:* ${req.user.firstName} ${req.user.lastName}`
+          : `✉️ *New Invitation Sent*\n\n*To:* ${normalizedEmail}\n*Scope:* ${scopeLabel}\n*Role:* ${role}\n*Invited By:* ${req.user.firstName} ${req.user.lastName}`
       );
     }
 
-    const invitationUrl = `/?token=${rawToken}&email=${encodeURIComponent(email)}`;
-    const appBaseUrl = (process.env.FRONTEND_URL || "").replace(/\/+$/, "");
-    const fullInviteLink = appBaseUrl ? `${appBaseUrl}${invitationUrl}` : invitationUrl;
+    const { invitationUrl, fullInviteLink } = buildInviteUrls(
+      rawToken,
+      method === "email" ? normalizedEmail : ""
+    );
 
-    let emailResult = { success: false, reason: "Email transport not configured" };
-    if (isEmailConfigured()) {
+    let emailResult = { success: false, reason: method === "link" ? "Link-only invitation" : "Email transport not configured" };
+    if (method === "email" && isEmailConfigured()) {
+      const subject = targetProject
+        ? `You are invited to join "${targetProject.projectName}"`
+        : "You are invited to join the CRM Workspace";
+      const text = targetProject
+        ? `Hello,\n\n${req.user.firstName} ${req.user.lastName} invited you to join project "${targetProject.projectName}" (${targetProject.projectCode}) as "${role}".\n\nOpen this link to accept and set up your account: ${fullInviteLink}\n\nThis invitation expires on ${expiresAt.toUTCString()}.`
+        : `Hello,\n\n${req.user.firstName} ${req.user.lastName} invited you to join the CRM as "${role}".\n\nComplete your setup here: ${fullInviteLink}\n\nThis invitation expires on ${expiresAt.toUTCString()}.`;
+
       emailResult = await sendEmail({
-        to: email,
-        subject: "You are invited to join the CRM Workspace",
-        text: `Hello,\n\n${req.user.firstName} ${req.user.lastName} invited you to join the CRM as "${role}".\n\nComplete your setup here: ${fullInviteLink}\n\nThis invitation expires on ${expiresAt.toUTCString()}.`,
+        to: normalizedEmail,
+        subject,
+        text,
       });
     }
 
     res.status(201).json({
       success: true,
-      message: emailResult.success
-        ? "Invitation created and emailed successfully"
-        : "Invitation link generated successfully",
+      message:
+        method === "link"
+          ? "Shareable invitation link generated"
+          : emailResult.success
+            ? "Invitation created and emailed successfully"
+            : "Invitation link generated successfully",
       data: {
         _id: invitation._id,
-        email: invitation.email,
+        email: invitation.email || null,
+        inviteMethod: invitation.inviteMethod,
         role: invitation.role,
+        project: targetProject
+          ? {
+              _id: targetProject._id,
+              projectName: targetProject.projectName,
+              projectCode: targetProject.projectCode,
+            }
+          : null,
+        maxUses: invitation.maxUses,
+        usesCount: invitation.usesCount,
         expiresAt: invitation.expiresAt,
         invitationToken: rawToken,
         invitationUrl,
@@ -101,13 +181,30 @@ export const createInvitation = async (req, res, next) => {
   }
 };
 
-// @desc    Get all invitations
+// @desc    Get all invitations (optionally filtered by project or status)
 // @route   GET /api/invitations
-// @access  Private (admin, super_admin, manager)
+// @access  Private
 export const getInvitations = async (req, res, next) => {
   try {
-    const { status, page = 1, limit = 20 } = req.query;
-    const query = { invitedBy: req.user._id };
+    const { status, project, page = 1, limit = 20 } = req.query;
+    const query = {};
+
+    if (project) {
+      if (!isValidObjectId(project)) {
+        return res.status(400).json({ success: false, message: "Invalid project ID" });
+      }
+      const targetProject = await Project.findById(project).select("createdBy projectManager teamMembers");
+      if (!targetProject) {
+        return res.status(404).json({ success: false, message: "Project not found" });
+      }
+      if (!canAccessProject(targetProject, req.user._id)) {
+        return res.status(403).json({ success: false, message: "Not authorized to view invitations for this project" });
+      }
+      query.project = targetProject._id;
+    } else {
+      query.invitedBy = req.user._id;
+    }
+
     if (status) query.status = status;
 
     const pageNum = parseInt(page, 10);
@@ -137,7 +234,7 @@ export const getInvitations = async (req, res, next) => {
 
 // @desc    Revoke an invitation
 // @route   PUT /api/invitations/:id/revoke
-// @access  Private (admin, super_admin)
+// @access  Private
 export const revokeInvitation = async (req, res, next) => {
   try {
     const invitation = await Invitation.findById(req.params.id);
@@ -146,7 +243,12 @@ export const revokeInvitation = async (req, res, next) => {
     }
 
     const isOwner = invitation.invitedBy && invitation.invitedBy.toString() === req.user._id.toString();
-    if (!isOwner) {
+    let hasProjectAccess = false;
+    if (!isOwner && invitation.project) {
+      const targetProject = await Project.findById(invitation.project).select("createdBy projectManager teamMembers");
+      hasProjectAccess = canAccessProject(targetProject, req.user._id);
+    }
+    if (!isOwner && !hasProjectAccess) {
       return res.status(403).json({ success: false, message: "Not authorized to revoke this invitation" });
     }
 
@@ -162,7 +264,7 @@ export const revokeInvitation = async (req, res, next) => {
 
     await logActivity({
       action: "revoke_invitation",
-      description: `Invitation to ${invitation.email} was revoked`,
+      description: `Invitation${invitation.email ? ` to ${invitation.email}` : " link"} was revoked`,
       performedBy: req.user._id,
       entityType: "invitation",
       entityId: invitation._id,
@@ -192,7 +294,9 @@ export const verifyInvitation = async (req, res, next) => {
       tokenHash,
       status: "pending",
       expiresAt: { $gt: new Date() },
-    }).populate("invitedBy", "firstName lastName");
+    })
+      .populate("invitedBy", "firstName lastName")
+      .populate("project", "projectName projectCode");
 
     if (!invitation) {
       return res.status(400).json({
@@ -201,11 +305,20 @@ export const verifyInvitation = async (req, res, next) => {
       });
     }
 
+    if (invitation.maxUses && invitation.usesCount >= invitation.maxUses) {
+      return res.status(400).json({
+        success: false,
+        message: "This invitation link has reached its maximum uses",
+      });
+    }
+
     res.status(200).json({
       success: true,
       data: {
-        email: invitation.email,
+        email: invitation.email || "",
+        inviteMethod: invitation.inviteMethod || (invitation.email ? "email" : "link"),
         role: invitation.role,
+        project: invitation.project || null,
         invitedBy: invitation.invitedBy,
         expiresAt: invitation.expiresAt,
       },
@@ -220,7 +333,7 @@ export const verifyInvitation = async (req, res, next) => {
 // @access  Public
 export const acceptInvitation = async (req, res, next) => {
   try {
-    let { token, firstName, lastName, password, phone } = req.body;
+    let { token, firstName, lastName, password, phone, email } = req.body;
 
     if (!token || !firstName || !lastName || !password) {
       return res.status(400).json({
@@ -247,7 +360,26 @@ export const acceptInvitation = async (req, res, next) => {
       });
     }
 
-    const existingUser = await User.findOne({ email: invitation.email });
+    if (invitation.maxUses && invitation.usesCount >= invitation.maxUses) {
+      return res.status(400).json({
+        success: false,
+        message: "This invitation link has reached its maximum uses",
+      });
+    }
+
+    const isLinkInvite = invitation.inviteMethod === "link" || !invitation.email;
+    const resolvedEmail = isLinkInvite
+      ? String(email || "").trim().toLowerCase()
+      : invitation.email;
+
+    if (!resolvedEmail || !isValidEmail(resolvedEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: "A valid email address is required",
+      });
+    }
+
+    const existingUser = await User.findOne({ email: resolvedEmail });
     if (existingUser) {
       return res.status(400).json({ success: false, message: "User already exists with this email" });
     }
@@ -255,7 +387,7 @@ export const acceptInvitation = async (req, res, next) => {
     const user = await User.create({
       firstName,
       lastName,
-      email: invitation.email,
+      email: resolvedEmail,
       password,
       phone,
       role: invitation.role,
@@ -264,8 +396,15 @@ export const acceptInvitation = async (req, res, next) => {
       lastLogin: new Date(),
     });
 
-    invitation.status = "accepted";
+    invitation.usesCount = (invitation.usesCount || 0) + 1;
+    invitation.acceptedBy = Array.isArray(invitation.acceptedBy)
+      ? [...invitation.acceptedBy, user._id]
+      : [user._id];
     invitation.acceptedAt = new Date();
+
+    if (!isLinkInvite || (invitation.maxUses && invitation.usesCount >= invitation.maxUses)) {
+      invitation.status = "accepted";
+    }
     await invitation.save();
 
     if (invitation.project) {

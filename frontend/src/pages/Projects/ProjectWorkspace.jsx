@@ -20,6 +20,12 @@ import {
   UserPlus,
   CalendarCheck,
   Clock,
+  GitBranch,
+  Link2,
+  Copy,
+  ChevronRight,
+  ChevronDown,
+  ArrowRight,
 } from 'lucide-react';
 import { projectsApi, clientsApi, usersApi, invitationsApi } from '../../api/endpoints';
 import { useLanguage } from '../../context/LanguageContext';
@@ -90,9 +96,11 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('clients'); // clients | schema | team
-  const [viewMode, setViewMode] = useState('kanban'); // kanban | table
+  const [viewMode, setViewMode] = useState('tree'); // tree | kanban | table
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState('');
+  const [expandedStages, setExpandedStages] = useState({});
+  const [expandedClients, setExpandedClients] = useState({});
 
   // Client modals & drawer
   const [isClientModalOpen, setIsClientModalOpen] = useState(false);
@@ -133,9 +141,15 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
   // Team & invite state
   const [usersList, setUsersList] = useState([]);
   const [memberToAdd, setMemberToAdd] = useState('');
+  const [inviteMethod, setInviteMethod] = useState('email'); // email | link
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('member');
+  const [inviteMaxUses, setInviteMaxUses] = useState('');
   const [inviting, setInviting] = useState(false);
+  const [projectInvites, setProjectInvites] = useState([]);
+  const [loadingInvites, setLoadingInvites] = useState(false);
+  const [generatedInvite, setGeneratedInvite] = useState(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
 
   const onProjectUpdatedRef = useRef(onProjectUpdated);
   onProjectUpdatedRef.current = onProjectUpdated;
@@ -174,22 +188,72 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
     loadWorkspace();
   }, [loadWorkspace]);
 
-  useEffect(() => {
-    if (activeTab === 'team' && usersList.length === 0) {
-      usersApi
-        .getAll()
-        .then((res) => {
-          if (res.success) setUsersList(res.data || []);
-        })
-        .catch(() => {});
+  const loadProjectInvites = useCallback(async () => {
+    try {
+      setLoadingInvites(true);
+      const res = await invitationsApi.getAll({ project: initialProject._id, limit: 50 });
+      if (res.success) setProjectInvites(res.data || []);
+    } catch {
+      // ignore
+    } finally {
+      setLoadingInvites(false);
     }
-  }, [activeTab, usersList.length]);
+  }, [initialProject._id]);
+
+  useEffect(() => {
+    if (activeTab === 'team') {
+      if (usersList.length === 0) {
+        usersApi
+          .getAll()
+          .then((res) => {
+            if (res.success) setUsersList(res.data || []);
+          })
+          .catch(() => {});
+      }
+      loadProjectInvites();
+    }
+  }, [activeTab, usersList.length, loadProjectInvites]);
 
   const stages = project?.clientStages || [];
   const customFields = project?.customFields || [];
 
+  const getStageMeta = (key) =>
+    stages.find((s) => s.key === key) || { key, label: key, color: '#6366f1' };
+
+  const getClientHistory = (client) => {
+    const history = Array.isArray(client?.stageHistory) ? client.stageHistory : [];
+    if (history.length > 0) return history;
+    return [
+      {
+        stage: client.stage || stages[0]?.key || 'lead',
+        label: getStageMeta(client.stage || stages[0]?.key || 'lead').label,
+        fromStage: null,
+        enteredAt: client.createdAt,
+        note: 'Initial stage',
+      },
+    ];
+  };
+
+  const getVisitedStageKeys = (client) => {
+    const keys = new Set();
+    getClientHistory(client).forEach((entry) => {
+      if (entry.stage) keys.add(entry.stage);
+    });
+    if (client.stage) keys.add(client.stage);
+    return keys;
+  };
+
+  const getNextStageEntry = (client, stageKey) => {
+    const history = getClientHistory(client);
+    const idx = history.findIndex((h) => h.stage === stageKey);
+    if (idx >= 0 && idx + 1 < history.length) {
+      return history[idx + 1];
+    }
+    return null;
+  };
+
   const filteredClients = clients.filter((c) => {
-    if (stageFilter && c.stage !== stageFilter) return false;
+    if (stageFilter && !getVisitedStageKeys(c).has(stageFilter)) return false;
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       const matchCore =
@@ -331,9 +395,33 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
 
   const handleMoveStage = async (clientId, newStage) => {
     try {
-      setClients((prev) => prev.map((c) => (c._id === clientId ? { ...c, stage: newStage } : c)));
-      await projectsApi.updateClientStage(project._id, clientId, newStage);
-      toast.success('Stage updated');
+      const targetStage = getStageMeta(newStage);
+      setClients((prev) =>
+        prev.map((c) => {
+          if (c._id !== clientId) return c;
+          const prevHistory = getClientHistory(c);
+          if (c.stage === newStage) return c;
+          return {
+            ...c,
+            stage: newStage,
+            stageHistory: [
+              ...prevHistory,
+              {
+                stage: newStage,
+                label: targetStage.label,
+                fromStage: c.stage,
+                enteredAt: new Date().toISOString(),
+                note: '',
+              },
+            ],
+          };
+        })
+      );
+      const res = await projectsApi.updateClientStage(project._id, clientId, newStage);
+      if (res.success && res.data) {
+        setClients((prev) => prev.map((c) => (c._id === clientId ? res.data : c)));
+      }
+      toast.success(`Moved to ${targetStage.label} (kept in previous phase tree)`);
     } catch (err) {
       toast.error(err.message || 'Failed to move stage');
       loadWorkspace();
@@ -510,19 +598,65 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
     e.preventDefault();
     setInviting(true);
     try {
-      const res = await invitationsApi.create({
-        email: inviteEmail,
+      const payload = {
         role: inviteRole,
         project: project._id,
-      });
-      if (res.success) {
-        toast.success(`Invitation sent to ${inviteEmail}`);
+        inviteMethod,
+      };
+      if (inviteMethod === 'email') {
+        payload.email = inviteEmail.trim();
+      } else if (inviteMaxUses && Number(inviteMaxUses) > 0) {
+        payload.maxUses = Number(inviteMaxUses);
+      }
+
+      const res = await invitationsApi.create(payload);
+      if (res.success && res.data) {
+        const token = res.data.invitationToken || '';
+        const targetEmail = res.data.email || '';
+        const query = targetEmail
+          ? `token=${token}&email=${encodeURIComponent(targetEmail)}`
+          : `token=${token}`;
+        const link = token ? `${window.location.origin}/?${query}` : '';
+        setGeneratedInvite({
+          link,
+          email: targetEmail,
+          method: res.data.inviteMethod || inviteMethod,
+          emailSent: Boolean(res.data.emailSent),
+          role: res.data.role || inviteRole,
+        });
+        toast.success(
+          inviteMethod === 'link'
+            ? 'Shareable project invite link created'
+            : res.data.emailSent
+              ? `Invitation emailed to ${targetEmail}`
+              : `Invite link generated for ${targetEmail}`
+        );
         setInviteEmail('');
+        setInviteMaxUses('');
+        loadProjectInvites();
       }
     } catch (err) {
       toast.error(err.message || 'Failed to send invitation');
     } finally {
       setInviting(false);
+    }
+  };
+
+  const handleCopyInvite = () => {
+    if (!generatedInvite?.link) return;
+    navigator.clipboard.writeText(generatedInvite.link);
+    setCopiedInvite(true);
+    toast.success('Project invite link copied');
+    setTimeout(() => setCopiedInvite(false), 2000);
+  };
+
+  const handleRevokeProjectInvite = async (inviteId) => {
+    try {
+      await invitationsApi.revoke(inviteId);
+      toast.success('Invitation revoked');
+      loadProjectInvites();
+    } catch (err) {
+      toast.error(err.message || 'Failed to revoke invitation');
     }
   };
 
@@ -795,6 +929,14 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
             <div style={{ display: 'flex', gap: '0.35rem' }}>
               <button
                 type="button"
+                onClick={() => setViewMode('tree')}
+                className={`crm-btn crm-btn-icon ${viewMode === 'tree' ? 'crm-btn-primary' : 'crm-btn-secondary'}`}
+                title="Hierarchical Phase Tree"
+              >
+                <GitBranch size={17} />
+              </button>
+              <button
+                type="button"
                 onClick={() => setViewMode('kanban')}
                 className={`crm-btn crm-btn-icon ${viewMode === 'kanban' ? 'crm-btn-primary' : 'crm-btn-secondary'}`}
                 title="Kanban by Stage"
@@ -816,6 +958,378 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
             <div className="crm-card" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
               {t('loading')}
             </div>
+          ) : viewMode === 'tree' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+              {stages.map((stage, stageIdx) => {
+                const stageClients = filteredClients.filter((c) =>
+                  getVisitedStageKeys(c).has(stage.key)
+                );
+                const isStageExpanded = expandedStages[stage.key] !== false;
+                const activeCount = stageClients.filter((c) => c.stage === stage.key).length;
+                const progressedCount = stageClients.length - activeCount;
+
+                return (
+                  <div
+                    key={stage.key}
+                    className="crm-card"
+                    style={{ padding: '0.9rem 1rem', backgroundColor: 'var(--bg-surface)' }}
+                  >
+                    {/* Root Phase Node */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.75rem',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedStages((prev) => ({
+                            ...prev,
+                            [stage.key]: !isStageExpanded,
+                          }))
+                        }
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.55rem',
+                          background: 'none',
+                          border: 'none',
+                          padding: 0,
+                          cursor: 'pointer',
+                          color: 'var(--text-main)',
+                        }}
+                      >
+                        {isStageExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                        <span
+                          style={{
+                            width: '11px',
+                            height: '11px',
+                            borderRadius: '50%',
+                            backgroundColor: stage.color || '#6366f1',
+                            flexShrink: 0,
+                          }}
+                        />
+                        <span style={{ fontWeight: 700, fontSize: '0.96rem' }}>
+                          {stage.label}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '0.74rem',
+                            fontWeight: 700,
+                            padding: '0.12rem 0.5rem',
+                            borderRadius: '999px',
+                            backgroundColor: 'var(--bg-muted)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          {stageClients.length} total
+                        </span>
+                        {activeCount > 0 && (
+                          <span
+                            style={{
+                              fontSize: '0.72rem',
+                              padding: '0.12rem 0.45rem',
+                              borderRadius: '999px',
+                              backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                              color: '#10b981',
+                              fontWeight: 600,
+                            }}
+                          >
+                            {activeCount} current
+                          </span>
+                        )}
+                        {progressedCount > 0 && (
+                          <span
+                            style={{
+                              fontSize: '0.72rem',
+                              padding: '0.12rem 0.45rem',
+                              borderRadius: '999px',
+                              backgroundColor: 'rgba(99, 102, 241, 0.12)',
+                              color: '#6366f1',
+                              fontWeight: 600,
+                            }}
+                          >
+                            {progressedCount} progressed
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => openAddClient(stage.key)}
+                        className="crm-btn crm-btn-secondary"
+                        style={{ padding: '0.32rem 0.7rem', fontSize: '0.78rem' }}
+                      >
+                        <Plus size={14} /> Add Lead
+                      </button>
+                    </div>
+
+                    {/* Child Lead Tree Nodes */}
+                    {isStageExpanded && (
+                      <div
+                        style={{
+                          marginTop: '0.75rem',
+                          marginLeft: '0.6rem',
+                          paddingLeft: '1.1rem',
+                          borderLeft: `2px solid ${stage.color || 'var(--border-color)'}`,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.6rem',
+                        }}
+                      >
+                        {stageClients.length === 0 ? (
+                          <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', padding: '0.4rem 0' }}>
+                            No leads in {stage.label} yet.
+                          </div>
+                        ) : (
+                          stageClients.map((client) => {
+                            const history = getClientHistory(client);
+                            const isCurrentHere = client.stage === stage.key;
+                            const nextEntry = getNextStageEntry(client, stage.key);
+                            const clientTreeKey = `${stage.key}:${client._id}`;
+                            const isClientExpanded = expandedClients[clientTreeKey] !== false;
+                            const firstIdxInStage = history.findIndex((h) => h.stage === stage.key);
+                            const downstreamHistory =
+                              firstIdxInStage >= 0 ? history.slice(firstIdxInStage + 1) : [];
+                            const suggestedNextStage =
+                              stageIdx + 1 < stages.length ? stages[stageIdx + 1] : null;
+
+                            return (
+                              <div
+                                key={clientTreeKey}
+                                style={{
+                                  position: 'relative',
+                                  borderRadius: '10px',
+                                  border: '1px solid var(--border-color)',
+                                  backgroundColor: isCurrentHere
+                                    ? 'var(--bg-muted)'
+                                    : 'var(--bg-surface)',
+                                  padding: '0.75rem 0.9rem',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'flex-start',
+                                    justifyContent: 'space-between',
+                                    gap: '0.75rem',
+                                    flexWrap: 'wrap',
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: 0, flex: 1 }}>
+                                    {downstreamHistory.length > 0 ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedClients((prev) => ({
+                                            ...prev,
+                                            [clientTreeKey]: !isClientExpanded,
+                                          }))
+                                        }
+                                        className="crm-btn crm-btn-ghost crm-btn-icon"
+                                        style={{ padding: '0.15rem' }}
+                                        title="Toggle child phase tree"
+                                      >
+                                        {isClientExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                                      </button>
+                                    ) : (
+                                      <GitBranch size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                                    )}
+
+                                    <div
+                                      onClick={() => setDetailClient(client)}
+                                      style={{ cursor: 'pointer', minWidth: 0 }}
+                                    >
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                                        <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>
+                                          {client.clientName}
+                                        </span>
+                                        {client.companyName && (
+                                          <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                            · {client.companyName}
+                                          </span>
+                                        )}
+                                        {isCurrentHere ? (
+                                          <span
+                                            style={{
+                                              fontSize: '0.68rem',
+                                              fontWeight: 700,
+                                              padding: '0.1rem 0.42rem',
+                                              borderRadius: '999px',
+                                              backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                                              color: '#10b981',
+                                            }}
+                                          >
+                                            Current Phase
+                                          </span>
+                                        ) : (
+                                          <span
+                                            style={{
+                                              display: 'inline-flex',
+                                              alignItems: 'center',
+                                              gap: '0.2rem',
+                                              fontSize: '0.68rem',
+                                              fontWeight: 700,
+                                              padding: '0.1rem 0.42rem',
+                                              borderRadius: '999px',
+                                              backgroundColor: 'rgba(99, 102, 241, 0.12)',
+                                              color: '#6366f1',
+                                            }}
+                                          >
+                                            Moved <ArrowRight size={11} />{' '}
+                                            {nextEntry?.label || getStageMeta(client.stage).label}
+                                          </span>
+                                        )}
+                                      </div>
+                                      {(client.email || client.phone) && (
+                                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                                          {[client.email, client.phone].filter(Boolean).join(' · ')}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                                    {isCurrentHere && (
+                                      <>
+                                        {suggestedNextStage && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleMoveStage(client._id, suggestedNextStage.key)
+                                            }
+                                            className="crm-btn crm-btn-primary"
+                                            style={{ padding: '0.28rem 0.65rem', fontSize: '0.74rem' }}
+                                            title={`Advance to ${suggestedNextStage.label} (kept here too)`}
+                                          >
+                                            <span>Next: {suggestedNextStage.label}</span>
+                                            <ArrowRight size={13} />
+                                          </button>
+                                        )}
+                                        <select
+                                          value={client.stage}
+                                          onChange={(e) => handleMoveStage(client._id, e.target.value)}
+                                          className="crm-input"
+                                          style={{ fontSize: '0.74rem', padding: '0.25rem 0.45rem', width: 'auto' }}
+                                        >
+                                          {stages.map((s) => (
+                                            <option key={s.key} value={s.key}>
+                                              Move to: {s.label}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => openFollowUpModal(client)}
+                                      className="crm-btn crm-btn-ghost crm-btn-icon"
+                                      style={{ color: 'var(--accent, #fbad18)' }}
+                                      title="Log Follow-Up & Next Stage"
+                                    >
+                                      <CalendarCheck size={14} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setDetailClient(client)}
+                                      className="crm-btn crm-btn-ghost crm-btn-icon"
+                                      title="View details"
+                                    >
+                                      <Eye size={14} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditClient(client)}
+                                      className="crm-btn crm-btn-ghost crm-btn-icon"
+                                      title="Edit"
+                                    >
+                                      <Edit size={14} />
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {/* Nested Hierarchical Progression Tree */}
+                                {downstreamHistory.length > 0 && isClientExpanded && (
+                                  <div style={{ marginTop: '0.6rem', marginLeft: '1.2rem' }}>
+                                    {downstreamHistory.map((step, stepIdx) => {
+                                      const stepMeta = getStageMeta(step.stage);
+                                      const isLastStep = stepIdx === downstreamHistory.length - 1;
+                                      return (
+                                        <div
+                                          key={`${step.stage}-${stepIdx}`}
+                                          style={{
+                                            marginLeft: `${stepIdx * 16}px`,
+                                            paddingLeft: '0.85rem',
+                                            paddingTop: '0.35rem',
+                                            paddingBottom: '0.2rem',
+                                            borderLeft: `2px solid ${stepMeta.color || 'var(--border-color)'}`,
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '0.45rem',
+                                            flexWrap: 'wrap',
+                                            fontSize: '0.78rem',
+                                          }}
+                                        >
+                                          <span
+                                            style={{
+                                              width: '8px',
+                                              height: '8px',
+                                              borderRadius: '50%',
+                                              backgroundColor: stepMeta.color || '#6366f1',
+                                              flexShrink: 0,
+                                            }}
+                                          />
+                                          <strong style={{ color: 'var(--text-main)' }}>
+                                            {step.label || stepMeta.label}
+                                          </strong>
+                                          {isLastStep && (
+                                            <span
+                                              style={{
+                                                fontSize: '0.66rem',
+                                                fontWeight: 700,
+                                                padding: '0.06rem 0.35rem',
+                                                borderRadius: '999px',
+                                                backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                                                color: '#10b981',
+                                              }}
+                                            >
+                                              Current
+                                            </span>
+                                          )}
+                                          {step.enteredAt && (
+                                            <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>
+                                              {formatDate(step.enteredAt)}
+                                            </span>
+                                          )}
+                                          {step.movedBy?.firstName && (
+                                            <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>
+                                              by {step.movedBy.firstName}
+                                            </span>
+                                          )}
+                                          {step.note && (
+                                            <span style={{ color: 'var(--text-secondary)', fontStyle: 'italic', fontSize: '0.72rem' }}>
+                                              — {step.note}
+                                            </span>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           ) : viewMode === 'kanban' ? (
             <div
               style={{
@@ -827,7 +1341,9 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
               }}
             >
               {stages.map((stage) => {
-                const stageClients = filteredClients.filter((c) => c.stage === stage.key);
+                const stageClients = filteredClients.filter((c) =>
+                  getVisitedStageKeys(c).has(stage.key)
+                );
                 return (
                   <div
                     key={stage.key}
@@ -876,11 +1392,21 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
                     </div>
 
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                      {stageClients.map((client) => (
+                      {stageClients.map((client) => {
+                        const isCurrentStage = client.stage === stage.key;
+                        const nextEntry = getNextStageEntry(client, stage.key);
+                        return (
                         <div
-                          key={client._id}
+                          key={`${stage.key}-${client._id}`}
                           className="crm-card"
-                          style={{ padding: '0.9rem', backgroundColor: 'var(--bg-surface)' }}
+                          style={{
+                            padding: '0.9rem',
+                            backgroundColor: 'var(--bg-surface)',
+                            opacity: isCurrentStage ? 1 : 0.85,
+                            borderLeft: isCurrentStage
+                              ? undefined
+                              : `3px solid ${stage.color || '#6366f1'}`,
+                          }}
                         >
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
                             <div
@@ -893,6 +1419,27 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
                               {client.companyName && (
                                 <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
                                   {client.companyName}
+                                </div>
+                              )}
+                              {!isCurrentStage && (
+                                <div
+                                  style={{
+                                    marginTop: '0.3rem',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '0.25rem',
+                                    fontSize: '0.68rem',
+                                    fontWeight: 700,
+                                    padding: '0.1rem 0.42rem',
+                                    borderRadius: '999px',
+                                    backgroundColor: 'rgba(99, 102, 241, 0.12)',
+                                    color: '#6366f1',
+                                  }}
+                                >
+                                  <GitBranch size={11} />
+                                  <span>
+                                    Progressed → {nextEntry?.label || getStageMeta(client.stage).label}
+                                  </span>
                                 </div>
                               )}
                             </div>
@@ -964,22 +1511,25 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
                             </div>
                           )}
 
-                          <div style={{ marginTop: '0.65rem', paddingTop: '0.55rem', borderTop: '1px solid var(--border-color)' }}>
-                            <select
-                              value={client.stage}
-                              onChange={(e) => handleMoveStage(client._id, e.target.value)}
-                              className="crm-input"
-                              style={{ fontSize: '0.76rem', padding: '0.3rem 0.5rem' }}
-                            >
-                              {stages.map((s) => (
-                                <option key={s.key} value={s.key}>
-                                  Stage: {s.label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
+                          {isCurrentStage && (
+                            <div style={{ marginTop: '0.65rem', paddingTop: '0.55rem', borderTop: '1px solid var(--border-color)' }}>
+                              <select
+                                value={client.stage}
+                                onChange={(e) => handleMoveStage(client._id, e.target.value)}
+                                className="crm-input"
+                                style={{ fontSize: '0.76rem', padding: '0.3rem 0.5rem' }}
+                              >
+                                {stages.map((s) => (
+                                  <option key={s.key} value={s.key}>
+                                    Stage: {s.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
                         </div>
-                      ))}
+                        );
+                      })}
                       {stageClients.length === 0 && (
                         <div style={{ textAlign: 'center', padding: '1.5rem 0.5rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
                           No clients in {stage.label}
@@ -1320,22 +1870,59 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
           </div>
 
           <div className="crm-card" style={{ padding: '1.25rem' }}>
-            <h3 style={{ margin: '0 0 0.4rem 0', fontSize: '1.05rem', fontWeight: 700 }}>Invite Collaborator to Project</h3>
+            <h3 style={{ margin: '0 0 0.4rem 0', fontSize: '1.05rem', fontWeight: 700 }}>
+              Invite to {project.projectName}
+            </h3>
             <p style={{ margin: '0 0 1rem 0', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-              Send an invitation link. When accepted, they will automatically join this project.
+              Invite teammates directly to this project by email or with a shareable join link.
             </p>
+
+            <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.9rem' }}>
+              <button
+                type="button"
+                onClick={() => setInviteMethod('email')}
+                className={`crm-btn ${inviteMethod === 'email' ? 'crm-btn-primary' : 'crm-btn-secondary'}`}
+                style={{ flex: 1, justifyContent: 'center' }}
+              >
+                <Mail size={15} /> By Email
+              </button>
+              <button
+                type="button"
+                onClick={() => setInviteMethod('link')}
+                className={`crm-btn ${inviteMethod === 'link' ? 'crm-btn-primary' : 'crm-btn-secondary'}`}
+                style={{ flex: 1, justifyContent: 'center' }}
+              >
+                <Link2 size={15} /> By Link
+              </button>
+            </div>
+
             <form onSubmit={handleInviteToProject} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-              <div>
-                <label className="crm-label">Email Address *</label>
-                <input
-                  type="email"
-                  required
-                  value={inviteEmail}
-                  onChange={(e) => setInviteEmail(e.target.value)}
-                  placeholder="teammate@company.com"
-                  className="crm-input"
-                />
-              </div>
+              {inviteMethod === 'email' ? (
+                <div>
+                  <label className="crm-label">Email Address *</label>
+                  <input
+                    type="email"
+                    required
+                    value={inviteEmail}
+                    onChange={(e) => setInviteEmail(e.target.value)}
+                    placeholder="teammate@company.com"
+                    className="crm-input"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="crm-label">Max Uses (Optional)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={inviteMaxUses}
+                    onChange={(e) => setInviteMaxUses(e.target.value)}
+                    placeholder="Unlimited until revoked or expired"
+                    className="crm-input"
+                  />
+                </div>
+              )}
+
               <div>
                 <label className="crm-label">Role</label>
                 <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} className="crm-input">
@@ -1346,10 +1933,122 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
                 </select>
               </div>
               <button type="submit" disabled={inviting} className="crm-btn crm-btn-primary">
-                <UserPlus size={16} />
-                <span>{inviting ? 'Sending...' : 'Send Project Invitation'}</span>
+                {inviteMethod === 'link' ? <Link2 size={16} /> : <UserPlus size={16} />}
+                <span>
+                  {inviting
+                    ? 'Creating...'
+                    : inviteMethod === 'link'
+                      ? 'Generate Project Link'
+                      : 'Send Project Invitation'}
+                </span>
               </button>
             </form>
+
+            {generatedInvite?.link && (
+              <div
+                style={{
+                  marginTop: '1rem',
+                  padding: '0.8rem',
+                  borderRadius: '10px',
+                  backgroundColor: 'var(--bg-muted)',
+                  border: '1px solid var(--border-color)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.55rem',
+                }}
+              >
+                <div style={{ fontSize: '0.78rem', fontWeight: 600 }}>
+                  {generatedInvite.method === 'link'
+                    ? 'Shareable link ready — send this to anyone to join this project:'
+                    : generatedInvite.emailSent
+                      ? `Email sent to ${generatedInvite.email}. Direct join link:`
+                      : `Link generated for ${generatedInvite.email}:`}
+                </div>
+                <div style={{ display: 'flex', gap: '0.4rem' }}>
+                  <input
+                    type="text"
+                    readOnly
+                    value={generatedInvite.link}
+                    className="crm-input"
+                    style={{ fontSize: '0.78rem', flex: 1 }}
+                  />
+                  <button type="button" onClick={handleCopyInvite} className="crm-btn crm-btn-secondary">
+                    {copiedInvite ? <Check size={14} /> : <Copy size={14} />}
+                    <span>{copiedInvite ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+                <a
+                  href={`mailto:${generatedInvite.email ? encodeURIComponent(generatedInvite.email) : ''}?subject=${encodeURIComponent(
+                    `Invitation to join ${project.projectName} (${project.projectCode})`
+                  )}&body=${encodeURIComponent(
+                    `Hello,\n\nYou are invited to join project "${project.projectName}" (${project.projectCode}) as ${generatedInvite.role}.\n\nOpen this link to join:\n${generatedInvite.link}\n`
+                  )}`}
+                  className="crm-btn crm-btn-secondary"
+                  style={{ justifyContent: 'center', textDecoration: 'none', fontSize: '0.8rem' }}
+                >
+                  <Mail size={14} /> Send via Email App
+                </a>
+              </div>
+            )}
+
+            <div style={{ marginTop: '1.25rem', borderTop: '1px solid var(--border-color)', paddingTop: '0.9rem' }}>
+              <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
+                Project Invitations ({projectInvites.length})
+              </div>
+              {loadingInvites ? (
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Loading invitations...</div>
+              ) : projectInvites.length === 0 ? (
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                  No invitations created for this project yet.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', maxHeight: '220px', overflowY: 'auto' }}>
+                  {projectInvites.map((inv) => {
+                    const isLink = inv.inviteMethod === 'link' || !inv.email;
+                    return (
+                      <div
+                        key={inv._id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '0.5rem',
+                          padding: '0.5rem 0.65rem',
+                          borderRadius: '8px',
+                          backgroundColor: 'var(--bg-muted)',
+                          fontSize: '0.8rem',
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                            {isLink ? <Link2 size={12} /> : <Mail size={12} />}
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {isLink
+                                ? `Link (${inv.usesCount || 0}${inv.maxUses ? `/${inv.maxUses}` : ''} joined)`
+                                : inv.email}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.1rem' }}>
+                            Role: {inv.role} · Status: {inv.status}
+                          </div>
+                        </div>
+                        {inv.status === 'pending' && (
+                          <button
+                            type="button"
+                            onClick={() => handleRevokeProjectInvite(inv._id)}
+                            className="crm-btn crm-btn-ghost crm-btn-icon"
+                            style={{ color: 'var(--danger)' }}
+                            title="Revoke"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -1509,6 +2208,63 @@ export const ProjectWorkspace = ({ project: initialProject, onBack, onProjectUpd
               <div><strong>Phone:</strong> {detailClient.phone || '—'}</div>
               <div><strong>Estimated Value:</strong> {formatCurrency(detailClient.estimatedValue || 0)}</div>
               {detailClient.notes && <div><strong>Notes:</strong> {detailClient.notes}</div>}
+            </div>
+
+            <div className="crm-card" style={{ padding: '0.9rem' }}>
+              <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.55rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <GitBranch size={15} /> Phase Hierarchy Tree
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                {getClientHistory(detailClient).map((step, idx, arr) => {
+                  const meta = getStageMeta(step.stage);
+                  const isCurrent = idx === arr.length - 1;
+                  return (
+                    <div
+                      key={`${step.stage}-${idx}`}
+                      style={{
+                        marginLeft: `${idx * 14}px`,
+                        paddingLeft: '0.7rem',
+                        borderLeft: `2px solid ${meta.color || 'var(--border-color)'}`,
+                        fontSize: '0.82rem',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.45rem',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: '8px',
+                          height: '8px',
+                          borderRadius: '50%',
+                          backgroundColor: meta.color || '#6366f1',
+                          flexShrink: 0,
+                        }}
+                      />
+                      <strong>{step.label || meta.label}</strong>
+                      {isCurrent && (
+                        <span
+                          style={{
+                            fontSize: '0.66rem',
+                            fontWeight: 700,
+                            padding: '0.06rem 0.35rem',
+                            borderRadius: '999px',
+                            backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                            color: '#10b981',
+                          }}
+                        >
+                          Current
+                        </span>
+                      )}
+                      {step.enteredAt && (
+                        <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                          {formatDate(step.enteredAt)}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             {customFields.length > 0 && (

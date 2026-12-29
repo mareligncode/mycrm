@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { UserPlus, Copy, Check, Mail, Trash2, Users } from 'lucide-react';
+import { UserPlus, Copy, Check, Mail, Link2, Trash2, Users } from 'lucide-react';
 import { invitationsApi, projectsApi, usersApi } from '../../api/endpoints';
 import { useLanguage } from '../../context/LanguageContext';
 import { useToast } from '../../context/ToastContext';
@@ -20,12 +20,17 @@ export const Invitations = () => {
   const [activeTab, setActiveTab] = useState('invitations'); // invitations | members
 
   const [isInviteOpen, setIsInviteOpen] = useState(false);
+  const [inviteMethod, setInviteMethod] = useState('email'); // email | link
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('member');
   const [projectId, setProjectId] = useState('');
+  const [projectFilter, setProjectFilter] = useState('');
+  const [maxUses, setMaxUses] = useState('');
   const [sending, setSending] = useState(false);
   const [createdLink, setCreatedLink] = useState('');
   const [createdEmail, setCreatedEmail] = useState('');
+  const [createdMethod, setCreatedMethod] = useState('email');
+  const [createdProjectName, setCreatedProjectName] = useState('');
   const [emailSentStatus, setEmailSentStatus] = useState(false);
   const [copied, setCopied] = useState(false);
   const [revokeId, setRevokeId] = useState(null);
@@ -33,8 +38,10 @@ export const Invitations = () => {
   const fetchData = useCallback(async () => {
     try {
       setLoading(true);
+      const invParams = { limit: 50 };
+      if (projectFilter) invParams.project = projectFilter;
       const [invRes, projRes, usersRes] = await Promise.all([
-        invitationsApi.getAll({ limit: 50 }),
+        invitationsApi.getAll(invParams),
         projectsApi.getAll({ limit: 100 }),
         usersApi.getAll().catch(() => ({ success: false, data: [] })),
       ]);
@@ -46,7 +53,7 @@ export const Invitations = () => {
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [toast, projectFilter]);
 
   useEffect(() => {
     fetchData();
@@ -56,20 +63,40 @@ export const Invitations = () => {
     e.preventDefault();
     setSending(true);
     try {
-      const payload = { email: email.trim(), role };
+      const payload = {
+        role,
+        inviteMethod,
+      };
+      if (inviteMethod === 'email') {
+        payload.email = email.trim();
+      } else if (maxUses && Number(maxUses) > 0) {
+        payload.maxUses = Number(maxUses);
+      }
       if (projectId) payload.project = projectId;
       const res = await invitationsApi.create(payload);
       if (res.success && res.data) {
         const token = res.data.invitationToken || '';
-        const targetEmail = res.data.email || email.trim();
-        const link = token
-          ? `${window.location.origin}/?token=${token}&email=${encodeURIComponent(targetEmail)}`
-          : '';
+        const targetEmail = res.data.email || '';
+        const query = targetEmail
+          ? `token=${token}&email=${encodeURIComponent(targetEmail)}`
+          : `token=${token}`;
+        const link = token ? `${window.location.origin}/?${query}` : '';
         setCreatedLink(link);
         setCreatedEmail(targetEmail);
+        setCreatedMethod(res.data.inviteMethod || inviteMethod);
+        setCreatedProjectName(
+          res.data.project ? `${res.data.project.projectName} (${res.data.project.projectCode})` : ''
+        );
         setEmailSentStatus(Boolean(res.data.emailSent));
-        toast.success(res.data.emailSent ? 'Invitation emailed & link generated' : 'Random invite link generated');
+        toast.success(
+          inviteMethod === 'link'
+            ? 'Shareable invite link generated'
+            : res.data.emailSent
+              ? 'Invitation emailed & link generated'
+              : 'Invite link generated'
+        );
         setEmail('');
+        setMaxUses('');
         fetchData();
       }
     } catch (err) {
@@ -135,21 +162,39 @@ export const Invitations = () => {
         </button>
       </div>
 
-      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem' }}>
-        <button
-          type="button"
-          onClick={() => setActiveTab('invitations')}
-          className={`crm-btn ${activeTab === 'invitations' ? 'crm-btn-primary' : 'crm-btn-secondary'}`}
-        >
-          <Mail size={16} /> Invitations ({invitations.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('members')}
-          className={`crm-btn ${activeTab === 'members' ? 'crm-btn-primary' : 'crm-btn-secondary'}`}
-        >
-          <Users size={16} /> Workspace Members ({users.length})
-        </button>
+      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '1.25rem' }}>
+        <div style={{ display: 'flex', gap: '0.5rem' }}>
+          <button
+            type="button"
+            onClick={() => setActiveTab('invitations')}
+            className={`crm-btn ${activeTab === 'invitations' ? 'crm-btn-primary' : 'crm-btn-secondary'}`}
+          >
+            <Mail size={16} /> Invitations ({invitations.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('members')}
+            className={`crm-btn ${activeTab === 'members' ? 'crm-btn-primary' : 'crm-btn-secondary'}`}
+          >
+            <Users size={16} /> Workspace Members ({users.length})
+          </button>
+        </div>
+
+        {activeTab === 'invitations' && (
+          <select
+            value={projectFilter}
+            onChange={(e) => setProjectFilter(e.target.value)}
+            className="crm-input"
+            style={{ width: 'auto', minWidth: '210px' }}
+          >
+            <option value="">All My Invitations</option>
+            {projects.map((p) => (
+              <option key={p._id} value={p._id}>
+                Project: {p.projectName} ({p.projectCode})
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       {loading ? (
@@ -173,7 +218,8 @@ export const Invitations = () => {
             <table className="crm-table">
               <thead>
                 <tr>
-                  <th>Email</th>
+                  <th>Target</th>
+                  <th>Method</th>
                   <th>Role</th>
                   <th>Project</th>
                   <th>Status</th>
@@ -182,36 +228,61 @@ export const Invitations = () => {
                 </tr>
               </thead>
               <tbody>
-                {invitations.map((inv) => (
-                  <tr key={inv._id}>
-                    <td style={{ fontWeight: 600 }}>{inv.email}</td>
-                    <td>
-                      <RoleBadge role={inv.role} />
-                    </td>
-                    <td>
-                      {inv.project ? `${inv.project.projectName} (${inv.project.projectCode})` : 'Workspace'}
-                    </td>
-                    <td>
-                      <StatusBadge status={inv.status} />
-                    </td>
-                    <td style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                      {formatDateTime(inv.expiresAt)}
-                    </td>
-                    <td style={{ textAlign: 'right' }}>
-                      {inv.status === 'pending' && (
-                        <button
-                          type="button"
-                          onClick={() => setRevokeId(inv._id)}
-                          className="crm-btn crm-btn-ghost crm-btn-icon"
-                          style={{ color: 'var(--danger)' }}
-                          title="Revoke invitation"
+                {invitations.map((inv) => {
+                  const isLink = inv.inviteMethod === 'link' || !inv.email;
+                  return (
+                    <tr key={inv._id}>
+                      <td style={{ fontWeight: 600 }}>
+                        {isLink
+                          ? `Shareable Link${inv.usesCount ? ` (${inv.usesCount}${inv.maxUses ? `/${inv.maxUses}` : ''} joined)` : ''}`
+                          : inv.email}
+                      </td>
+                      <td>
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.3rem',
+                            fontSize: '0.74rem',
+                            fontWeight: 600,
+                            padding: '0.18rem 0.5rem',
+                            borderRadius: '999px',
+                            backgroundColor: 'var(--bg-muted)',
+                            color: 'var(--text-secondary)',
+                          }}
                         >
-                          <Trash2 size={15} />
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                          {isLink ? <Link2 size={12} /> : <Mail size={12} />}
+                          {isLink ? 'Link' : 'Email'}
+                        </span>
+                      </td>
+                      <td>
+                        <RoleBadge role={inv.role} />
+                      </td>
+                      <td>
+                        {inv.project ? `${inv.project.projectName} (${inv.project.projectCode})` : 'Workspace'}
+                      </td>
+                      <td>
+                        <StatusBadge status={inv.status} />
+                      </td>
+                      <td style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                        {formatDateTime(inv.expiresAt)}
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        {inv.status === 'pending' && (
+                          <button
+                            type="button"
+                            onClick={() => setRevokeId(inv._id)}
+                            className="crm-btn crm-btn-ghost crm-btn-icon"
+                            style={{ color: 'var(--danger)' }}
+                            title="Revoke invitation"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -258,17 +329,53 @@ export const Invitations = () => {
         title="Send Team Invitation"
       >
         <form onSubmit={handleSendInvite} style={{ display: 'flex', flexDirection: 'column', gap: '0.95rem' }}>
-          <div>
-            <label className="crm-label">Email Address *</label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="colleague@company.com"
-              className="crm-input"
-            />
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <button
+              type="button"
+              onClick={() => setInviteMethod('email')}
+              className={`crm-btn ${inviteMethod === 'email' ? 'crm-btn-primary' : 'crm-btn-secondary'}`}
+              style={{ flex: 1, justifyContent: 'center' }}
+            >
+              <Mail size={15} /> Invite by Email
+            </button>
+            <button
+              type="button"
+              onClick={() => setInviteMethod('link')}
+              className={`crm-btn ${inviteMethod === 'link' ? 'crm-btn-primary' : 'crm-btn-secondary'}`}
+              style={{ flex: 1, justifyContent: 'center' }}
+            >
+              <Link2 size={15} /> Invite by Link
+            </button>
           </div>
+
+          {inviteMethod === 'email' ? (
+            <div>
+              <label className="crm-label">Email Address *</label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="colleague@company.com"
+                className="crm-input"
+              />
+            </div>
+          ) : (
+            <div>
+              <label className="crm-label">Max Uses (Optional)</label>
+              <input
+                type="number"
+                min="1"
+                value={maxUses}
+                onChange={(e) => setMaxUses(e.target.value)}
+                placeholder="Leave blank for unlimited until revoked/expired"
+                className="crm-input"
+              />
+              <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                Anyone with the generated link can open it, enter their email, and join.
+              </p>
+            </div>
+          )}
 
           <div className="crm-form-grid">
             <div>
@@ -307,9 +414,11 @@ export const Invitations = () => {
               }}
             >
               <div style={{ fontSize: '0.8rem', fontWeight: 600, color: emailSentStatus ? 'var(--success-text)' : 'var(--text-main)' }}>
-                {emailSentStatus
-                  ? `Email sent to ${createdEmail}. You can also copy the random invite link:`
-                  : `Random invite link generated for ${createdEmail}:`}
+                {createdMethod === 'link'
+                  ? `Shareable invite link generated${createdProjectName ? ` for ${createdProjectName}` : ''}:`
+                  : emailSentStatus
+                    ? `Email sent to ${createdEmail}. You can also copy the invite link:`
+                    : `Invite link generated for ${createdEmail}:`}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <input
@@ -325,10 +434,10 @@ export const Invitations = () => {
                 </button>
               </div>
               <a
-                href={`mailto:${encodeURIComponent(createdEmail)}?subject=${encodeURIComponent(
-                  'Invitation to join CRM Workspace'
+                href={`mailto:${createdEmail ? encodeURIComponent(createdEmail) : ''}?subject=${encodeURIComponent(
+                  createdProjectName ? `Invitation to join ${createdProjectName}` : 'Invitation to join CRM Workspace'
                 )}&body=${encodeURIComponent(
-                  `Hello,\n\nYou have been invited to join our CRM workspace. Click the link below to accept your invitation and set up your account:\n\n${createdLink}\n`
+                  `Hello,\n\nYou have been invited to join${createdProjectName ? ` project ${createdProjectName}` : ' our CRM workspace'}. Click the link below to accept your invitation and set up your account:\n\n${createdLink}\n`
                 )}`}
                 className="crm-btn crm-btn-secondary"
                 style={{ justifyContent: 'center', textDecoration: 'none' }}
@@ -343,8 +452,14 @@ export const Invitations = () => {
               {t('close')}
             </button>
             <button type="submit" disabled={sending} className="crm-btn crm-btn-primary">
-              <UserPlus size={16} />
-              <span>{sending ? 'Sending...' : 'Create Invitation'}</span>
+              {inviteMethod === 'link' ? <Link2 size={16} /> : <UserPlus size={16} />}
+              <span>
+                {sending
+                  ? 'Generating...'
+                  : inviteMethod === 'link'
+                    ? 'Generate Invite Link'
+                    : 'Create Invitation'}
+              </span>
             </button>
           </div>
         </form>

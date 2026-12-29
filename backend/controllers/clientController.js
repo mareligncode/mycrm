@@ -262,6 +262,30 @@ export const updateClient = async (req, res, next) => {
           if (validStages.size > 0 && !validStages.has(updates.stage)) {
             return res.status(400).json({ success: false, message: "Invalid stage for this project" });
           }
+          if (updates.stage !== client.stage) {
+            const stageLabels = new Map((project.clientStages || []).map((s) => [s.key, s.label]));
+            if (!Array.isArray(client.stageHistory)) {
+              client.stageHistory = [];
+            }
+            if (client.stage && client.stageHistory.length === 0) {
+              client.stageHistory.push({
+                stage: client.stage,
+                label: stageLabels.get(client.stage) || client.stage,
+                fromStage: null,
+                enteredAt: client.createdAt || new Date(),
+                movedBy: client.createdBy || req.user._id,
+                note: "Initial stage",
+              });
+            }
+            client.stageHistory.push({
+              stage: updates.stage,
+              label: stageLabels.get(updates.stage) || updates.stage,
+              fromStage: client.stage || null,
+              enteredAt: new Date(),
+              movedBy: req.user._id,
+              note: "Stage updated",
+            });
+          }
         }
         if (updates.customValues !== undefined) {
           const { valid, errors, values } = validateAndCoerceCustomValues(

@@ -16,7 +16,11 @@ export const AcceptInvite = ({ onBackToLogin }) => {
 
   const [verifiedEmail, setVerifiedEmail] = useState('');
   const [verifiedRole, setVerifiedRole] = useState('');
+  const [verifiedProject, setVerifiedProject] = useState(null);
+  const [inviteMethod, setInviteMethod] = useState('email');
+  const [isVerified, setIsVerified] = useState(false);
   const [formData, setFormData] = useState({
+    email: '',
     firstName: '',
     lastName: '',
     password: '',
@@ -47,8 +51,11 @@ export const AcceptInvite = ({ onBackToLogin }) => {
     try {
       const res = await invitationsApi.verify(cleanToken);
       if (res.success && res.data) {
-        setVerifiedEmail(res.data.email);
+        setVerifiedEmail(res.data.email || '');
         setVerifiedRole(res.data.role);
+        setVerifiedProject(res.data.project || null);
+        setInviteMethod(res.data.inviteMethod || (res.data.email ? 'email' : 'link'));
+        setIsVerified(true);
       }
     } catch (err) {
       setError(err.message || 'Invalid or expired invitation token');
@@ -71,13 +78,18 @@ export const AcceptInvite = ({ onBackToLogin }) => {
     setSubmitting(true);
 
     try {
+      const targetEmail = inviteMethod === 'link' || !verifiedEmail
+        ? formData.email.trim()
+        : verifiedEmail;
+
       const res = await invitationsApi.accept({
         token: extractToken(tokenInput),
         ...formData,
+        email: targetEmail,
       });
 
       if (res.success) {
-        await login(verifiedEmail, formData.password);
+        await login(targetEmail, formData.password);
       }
     } catch (err) {
       setError(err.message || 'Failed to complete registration');
@@ -134,7 +146,7 @@ export const AcceptInvite = ({ onBackToLogin }) => {
           </div>
         )}
 
-        {!verifiedEmail ? (
+        {!isVerified ? (
           <div>
             <label className="crm-label">Invitation Token</label>
             <div style={{ display: 'flex', gap: '0.5rem' }}>
@@ -142,7 +154,7 @@ export const AcceptInvite = ({ onBackToLogin }) => {
                 type="text"
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value)}
-                placeholder="Paste invitation token here"
+                placeholder="Paste invitation token or link here"
                 className="crm-input"
               />
               <button
@@ -169,9 +181,28 @@ export const AcceptInvite = ({ onBackToLogin }) => {
                 gap: '0.2rem',
               }}
             >
-              <div><strong>{t('email')}:</strong> {verifiedEmail}</div>
+              {verifiedProject && (
+                <div>
+                  <strong>Project:</strong> {verifiedProject.projectName} ({verifiedProject.projectCode})
+                </div>
+              )}
+              {verifiedEmail && <div><strong>{t('email')}:</strong> {verifiedEmail}</div>}
               <div><strong>{t('role')}:</strong> {t(verifiedRole)}</div>
             </div>
+
+            {(inviteMethod === 'link' || !verifiedEmail) && (
+              <div>
+                <label className="crm-label">{t('email')} *</label>
+                <input
+                  type="email"
+                  required
+                  value={formData.email}
+                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                  placeholder="you@company.com"
+                  className="crm-input"
+                />
+              </div>
+            )}
 
             <div className="crm-form-grid">
               <div>

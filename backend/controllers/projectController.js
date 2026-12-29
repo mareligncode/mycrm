@@ -469,10 +469,16 @@ export const getProjectClients = async (req, res, next) => {
       $or: [{ project: project._id }, ...(linkedIds.length > 0 ? [{ _id: { $in: linkedIds } }] : [])],
     };
 
-    if (stage) query.stage = stage;
+    if (stage) {
+      query.$and = [
+        ...(query.$and || []),
+        { $or: [{ stage }, { "stageHistory.stage": stage }] },
+      ];
+    }
     if (search) {
       const safeSearch = new RegExp(escapeRegex(search), "i");
       query.$and = [
+        ...(query.$and || []),
         {
           $or: [
             { clientName: safeSearch },
@@ -487,6 +493,7 @@ export const getProjectClients = async (req, res, next) => {
     const clients = await Client.find(query)
       .populate("assignedTo", "firstName lastName email avatar")
       .populate("createdBy", "firstName lastName email")
+      .populate("stageHistory.movedBy", "firstName lastName email")
       .sort({ createdAt: -1 });
 
     res.status(200).json({
@@ -545,9 +552,20 @@ export const createProjectClient = async (req, res, next) => {
       return res.status(400).json({ success: false, message: errors.join("; ") });
     }
 
+    const resolvedStageObj = (project.clientStages || []).find((s) => s.key === resolvedStage);
     const client = await Client.create({
       project: project._id,
       stage: resolvedStage,
+      stageHistory: [
+        {
+          stage: resolvedStage,
+          label: resolvedStageObj?.label || resolvedStage,
+          fromStage: null,
+          enteredAt: new Date(),
+          movedBy: req.user._id,
+          note: "Initial stage",
+        },
+      ],
       customValues: values,
       clientName: clientName.trim(),
       companyName: companyName?.trim() || undefined,
@@ -619,9 +637,36 @@ export const updateProjectClientStage = async (req, res, next) => {
     }
 
     const previousStage = client.stage;
+    const stageLabels = new Map((project.clientStages || []).map((s) => [s.key, s.label]));
+    if (!Array.isArray(client.stageHistory)) {
+      client.stageHistory = [];
+    }
+    // Preserve previous stage in history if not yet recorded (legacy records)
+    if (previousStage && client.stageHistory.length === 0) {
+      client.stageHistory.push({
+        stage: previousStage,
+        label: stageLabels.get(previousStage) || previousStage,
+        fromStage: null,
+        enteredAt: client.createdAt || new Date(),
+        movedBy: client.createdBy || req.user._id,
+        note: "Initial stage",
+      });
+    }
+    // Append new stage to hierarchical history without removing previous stages
+    if (previousStage !== stageObj.key) {
+      client.stageHistory.push({
+        stage: stageObj.key,
+        label: stageObj.label,
+        fromStage: previousStage || null,
+        enteredAt: new Date(),
+        movedBy: req.user._id,
+        note: typeof req.body.note === "string" ? req.body.note.trim() : "",
+      });
+    }
     client.stage = stageObj.key;
     if (!client.project) client.project = project._id;
     await client.save();
+    await client.populate("stageHistory.movedBy", "firstName lastName email");
 
     await logActivity({
       action: "move_client_stage",
@@ -715,7 +760,28 @@ export const logProjectClientFollowUp = async (req, res, next) => {
       nextActionSuggestion: nextActionTitle?.trim() || undefined,
     });
 
-    if (moveToStage && stageLabels.has(moveToStage)) {
+    if (moveToStage && stageLabels.has(moveToStage) && moveToStage !== recordedStage) {
+      if (!Array.isArray(client.stageHistory)) {
+        client.stageHistory = [];
+      }
+      if (recordedStage && client.stageHistory.length === 0) {
+        client.stageHistory.push({
+          stage: recordedStage,
+          label: stageLabels.get(recordedStage) || recordedStage,
+          fromStage: null,
+          enteredAt: client.createdAt || new Date(),
+          movedBy: client.createdBy || req.user._id,
+          note: "Initial stage",
+        });
+      }
+      client.stageHistory.push({
+        stage: moveToStage,
+        label: stageLabels.get(moveToStage) || moveToStage,
+        fromStage: recordedStage || null,
+        enteredAt: new Date(),
+        movedBy: req.user._id,
+        note: outcomeNotes?.trim() || "",
+      });
       client.stage = moveToStage;
     }
     client.lastContactedAt = new Date();

@@ -8,6 +8,15 @@ const contactSchema = new mongoose.Schema({
   isPrimary: { type: Boolean, default: false },
 });
 
+const stageHistorySchema = new mongoose.Schema({
+  stage: { type: String, required: true, trim: true },
+  label: { type: String, trim: true },
+  fromStage: { type: String, trim: true, default: null },
+  enteredAt: { type: Date, default: Date.now },
+  movedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+  note: { type: String, trim: true, default: "" },
+}, { _id: true });
+
 const clientSchema = new mongoose.Schema({
   project: {
     type: mongoose.Schema.Types.ObjectId,
@@ -18,6 +27,10 @@ const clientSchema = new mongoose.Schema({
     type: String,
     default: "lead",
     trim: true,
+  },
+  stageHistory: {
+    type: [stageHistorySchema],
+    default: [],
   },
   customValues: {
     type: mongoose.Schema.Types.Mixed,

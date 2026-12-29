@@ -12,6 +12,7 @@ import {
   validateAndCoerceCustomValues,
 } from "../utils/projectSchema.js";
 import User from "../models/User.js";
+import Invitation from "../models/Invitation.js";
 import { buildAccessibleProjectFilter, canAccessProject } from "../utils/projectAccess.js";
 import { escapeRegex, isValidEmail, isValidObjectId, parsePagination } from "../middleware/validate.js";
 import { createRateLimiter } from "../middleware/security.js";
@@ -212,4 +213,57 @@ test("SaaS project access helpers isolate projects per creator and team members"
   assert.equal(canAccessProject(project, ownerId), true);
   assert.equal(canAccessProject(project, teammateId), true);
   assert.equal(canAccessProject(project, strangerId), false);
+});
+
+test("Invitation model supports per-project email and shareable link invitations", async () => {
+  const userId = "507f1f77bcf86cd799439011";
+  const projectId = "507f1f77bcf86cd799439012";
+  const expiresAt = new Date(Date.now() + 86_400_000);
+
+  const linkInvite = new Invitation({
+    inviteMethod: "link",
+    role: "sales",
+    project: projectId,
+    tokenHash: "abc123hash",
+    invitedBy: userId,
+    maxUses: 5,
+    expiresAt,
+  });
+  await linkInvite.validate();
+  assert.equal(linkInvite.inviteMethod, "link");
+  assert.equal(linkInvite.usesCount, 0);
+  assert.equal(linkInvite.maxUses, 5);
+
+  const emailInviteMissingEmail = new Invitation({
+    inviteMethod: "email",
+    role: "member",
+    project: projectId,
+    tokenHash: "def456hash",
+    invitedBy: userId,
+    expiresAt,
+  });
+  await assert.rejects(() => emailInviteMissingEmail.validate(), /email/);
+});
+
+test("Client model preserves lead phase transitions in stageHistory", async () => {
+  const userId = "507f1f77bcf86cd799439011";
+  const projectId = "507f1f77bcf86cd799439012";
+
+  const client = new Client({
+    project: projectId,
+    clientName: "Acme Lead",
+    stage: "proposal",
+    createdBy: userId,
+    stageHistory: [
+      { stage: "lead", label: "Lead", fromStage: null, movedBy: userId, note: "Initial stage" },
+      { stage: "contacted", label: "Contacted", fromStage: "lead", movedBy: userId, note: "Called" },
+      { stage: "proposal", label: "Proposal", fromStage: "contacted", movedBy: userId, note: "Sent deck" },
+    ],
+  });
+
+  await client.validate();
+  assert.equal(client.stageHistory.length, 3);
+  assert.equal(client.stageHistory[0].stage, "lead");
+  assert.equal(client.stageHistory[2].fromStage, "contacted");
+  assert.equal(client.stage, "proposal");
 });
