@@ -51,8 +51,24 @@ export const LanguageProvider = ({ children }) => {
     });
   };
 
+  const formatCurrency = (amount, currency = 'ETB') => {
+    const num = Number(amount) || 0;
+    try {
+      const locale = lang === 'am' ? 'am-ET' : 'en-US';
+      return new Intl.NumberFormat(locale, {
+        style: 'currency',
+        currency: String(currency || 'ETB').toUpperCase(),
+        maximumFractionDigits: 2,
+      }).format(num);
+    } catch {
+      return `${num.toLocaleString()} ${currency}`;
+    }
+  };
+
   return (
-    <LanguageContext.Provider value={{ lang, setLang, toggleLang, t, formatDate, formatDateTime, isAmharic: lang === 'am' }}>
+    <LanguageContext.Provider
+      value={{ lang, setLang, toggleLang, t, formatDate, formatDateTime, formatCurrency, isAmharic: lang === 'am' }}
+    >
       {children}
     </LanguageContext.Provider>
   );
