@@ -9,6 +9,7 @@ import {
   normalizeCustomFields,
   validateAndCoerceCustomValues,
 } from "../utils/projectSchema.js";
+import { buildAccessibleProjectFilter, canAccessProject } from "../utils/projectAccess.js";
 
 export const normalizeProjectPayload = (body = {}) => {
   const normalized = { ...body };
@@ -83,7 +84,7 @@ export const getProjects = async (req, res, next) => {
     } = req.query;
 
     const query = {};
-    const andConditions = [];
+    const andConditions = [buildAccessibleProjectFilter(req.user._id)];
 
     if (client) {
       andConditions.push({ $or: [{ client }, { clients: client }] });
@@ -150,6 +151,9 @@ export const getProjectById = async (req, res, next) => {
 
     if (!project) {
       return res.status(404).json({ success: false, message: "Project not found" });
+    }
+    if (!canAccessProject(project, req.user._id)) {
+      return res.status(403).json({ success: false, message: "Not authorized to access this project" });
     }
 
     res.status(200).json({ success: true, data: project });
@@ -227,6 +231,9 @@ export const updateProject = async (req, res, next) => {
     if (!project) {
       return res.status(404).json({ success: false, message: "Project not found" });
     }
+    if (!canAccessProject(project, req.user._id)) {
+      return res.status(403).json({ success: false, message: "Not authorized to update this project" });
+    }
 
     const previousStatus = project.status;
     const beforeState = project.toObject();
@@ -277,10 +284,9 @@ export const deleteProject = async (req, res, next) => {
       return res.status(404).json({ success: false, message: "Project not found" });
     }
 
-    const isAdminOrManager = ["super_admin", "admin", "manager"].includes(req.user.role);
     const isCreator = project.createdBy && project.createdBy.toString() === req.user._id.toString();
-    if (!isAdminOrManager && !isCreator) {
-      return res.status(403).json({ success: false, message: "Not authorized to delete this project" });
+    if (!isCreator) {
+      return res.status(403).json({ success: false, message: "Only the project creator can delete this project" });
     }
 
     await Project.findByIdAndDelete(req.params.id);
@@ -312,6 +318,9 @@ export const addTeamMember = async (req, res, next) => {
     const project = await Project.findById(req.params.id);
     if (!project) {
       return res.status(404).json({ success: false, message: "Project not found" });
+    }
+    if (!canAccessProject(project, req.user._id)) {
+      return res.status(403).json({ success: false, message: "Not authorized to manage this project" });
     }
 
     const alreadyMember = project.teamMembers.some(
@@ -349,6 +358,9 @@ export const removeTeamMember = async (req, res, next) => {
     const project = await Project.findById(req.params.id);
     if (!project) {
       return res.status(404).json({ success: false, message: "Project not found" });
+    }
+    if (!canAccessProject(project, req.user._id)) {
+      return res.status(403).json({ success: false, message: "Not authorized to manage this project" });
     }
 
     project.teamMembers = project.teamMembers.filter(
@@ -396,6 +408,9 @@ export const updateProjectSchema = async (req, res, next) => {
     if (!project) {
       return res.status(404).json({ success: false, message: "Project not found" });
     }
+    if (!canAccessProject(project, req.user._id)) {
+      return res.status(403).json({ success: false, message: "Not authorized to update this project schema" });
+    }
 
     if (req.body.clientStages !== undefined) {
       project.clientStages = normalizeClientStages(req.body.clientStages);
@@ -433,10 +448,13 @@ export const updateProjectSchema = async (req, res, next) => {
 export const getProjectClients = async (req, res, next) => {
   try {
     const project = await Project.findById(req.params.id).select(
-      "projectName projectCode clientStages customFields clients client"
+      "projectName projectCode clientStages customFields clients client createdBy projectManager teamMembers"
     );
     if (!project) {
       return res.status(404).json({ success: false, message: "Project not found" });
+    }
+    if (!canAccessProject(project, req.user._id)) {
+      return res.status(403).json({ success: false, message: "Not authorized to view clients of this project" });
     }
 
     const { stage, search } = req.query;
@@ -492,6 +510,9 @@ export const createProjectClient = async (req, res, next) => {
     const project = await Project.findById(req.params.id);
     if (!project) {
       return res.status(404).json({ success: false, message: "Project not found" });
+    }
+    if (!canAccessProject(project, req.user._id)) {
+      return res.status(403).json({ success: false, message: "Not authorized to add clients to this project" });
     }
 
     const {
@@ -580,6 +601,9 @@ export const updateProjectClientStage = async (req, res, next) => {
     const project = await Project.findById(req.params.id);
     if (!project) {
       return res.status(404).json({ success: false, message: "Project not found" });
+    }
+    if (!canAccessProject(project, req.user._id)) {
+      return res.status(403).json({ success: false, message: "Not authorized to update clients in this project" });
     }
 
     const { stage } = req.body;

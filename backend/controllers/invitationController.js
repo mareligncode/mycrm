@@ -106,13 +106,8 @@ export const createInvitation = async (req, res, next) => {
 export const getInvitations = async (req, res, next) => {
   try {
     const { status, page = 1, limit = 20 } = req.query;
-    const query = {};
+    const query = { invitedBy: req.user._id };
     if (status) query.status = status;
-
-    const isAdmin = ["super_admin", "admin", "manager"].includes(req.user.role);
-    if (!isAdmin) {
-      query.invitedBy = req.user._id;
-    }
 
     const pageNum = parseInt(page, 10);
     const limitNum = parseInt(limit, 10);
@@ -149,9 +144,8 @@ export const revokeInvitation = async (req, res, next) => {
       return res.status(404).json({ success: false, message: "Invitation not found" });
     }
 
-    const isAdmin = ["super_admin", "admin"].includes(req.user.role);
     const isOwner = invitation.invitedBy && invitation.invitedBy.toString() === req.user._id.toString();
-    if (!isAdmin && !isOwner) {
+    if (!isOwner) {
       return res.status(403).json({ success: false, message: "Not authorized to revoke this invitation" });
     }
 

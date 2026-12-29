@@ -12,6 +12,7 @@ import {
   validateAndCoerceCustomValues,
 } from "../utils/projectSchema.js";
 import User from "../models/User.js";
+import { buildAccessibleProjectFilter, canAccessProject } from "../utils/projectAccess.js";
 import { escapeRegex, isValidEmail, isValidObjectId, parsePagination } from "../middleware/validate.js";
 import { createRateLimiter } from "../middleware/security.js";
 import connectDB from "../config/db.js";
@@ -193,4 +194,22 @@ test("User model allows Google OAuth users without a password", async () => {
   await googleUser.validate();
   assert.equal(googleUser.authProvider, "google");
   assert.equal(await googleUser.matchPassword("anything"), false);
+});
+
+test("SaaS project access helpers isolate projects per creator and team members", () => {
+  const ownerId = "507f1f77bcf86cd799439011";
+  const teammateId = "507f1f77bcf86cd799439012";
+  const strangerId = "507f1f77bcf86cd799439013";
+
+  const filter = buildAccessibleProjectFilter(ownerId);
+  assert.equal(filter.$or.length, 3);
+
+  const project = {
+    createdBy: ownerId,
+    teamMembers: [{ user: teammateId }],
+  };
+
+  assert.equal(canAccessProject(project, ownerId), true);
+  assert.equal(canAccessProject(project, teammateId), true);
+  assert.equal(canAccessProject(project, strangerId), false);
 });

@@ -10,6 +10,7 @@ import { sendEmail, isEmailConfigured } from "../utils/emailService.js";
 import { toCsv, parseCsv } from "../utils/csv.js";
 import { escapeRegex, parsePagination } from "../middleware/validate.js";
 import { validateAndCoerceCustomValues } from "../utils/projectSchema.js";
+import { buildAccessibleProjectFilter, canAccessProject } from "../utils/projectAccess.js";
 
 const normalizeAssignedTo = (value) => {
   if (!value) return [];
@@ -58,8 +59,17 @@ export const getClients = async (req, res, next) => {
       sortOrder = "desc",
     } = req.query;
 
+    const accessibleProjectIds = await Project.find(buildAccessibleProjectFilter(req.user._id)).distinct("_id");
     const query = {
       isArchived: isArchived === "true",
+      $and: [
+        {
+          $or: [
+            { createdBy: req.user._id },
+            ...(accessibleProjectIds.length > 0 ? [{ project: { $in: accessibleProjectIds } }] : []),
+          ],
+        },
+      ],
     };
 
     if (status) query.status = status;
@@ -69,12 +79,14 @@ export const getClients = async (req, res, next) => {
 
     if (search) {
       const safeSearch = new RegExp(escapeRegex(search), "i");
-      query.$or = [
-        { clientName: safeSearch },
-        { companyName: safeSearch },
-        { email: safeSearch },
-        { tags: safeSearch },
-      ];
+      query.$and.push({
+        $or: [
+          { clientName: safeSearch },
+          { companyName: safeSearch },
+          { email: safeSearch },
+          { tags: safeSearch },
+        ],
+      });
     }
 
     const { page, limit, skip } = parsePagination(req.query);
@@ -231,6 +243,17 @@ export const updateClient = async (req, res, next) => {
     }
 
     const projectId = updates.project || client.project;
+    const isCreator = client.createdBy && client.createdBy.toString() === req.user._id.toString();
+    if (!isCreator) {
+      if (!projectId) {
+        return res.status(403).json({ success: false, message: "Not authorized to update this client" });
+      }
+      const parentProject = await Project.findById(projectId).select("createdBy projectManager teamMembers");
+      if (!canAccessProject(parentProject, req.user._id)) {
+        return res.status(403).json({ success: false, message: "Not authorized to update this client" });
+      }
+    }
+
     if (projectId && (updates.customValues !== undefined || updates.stage !== undefined)) {
       const project = await Project.findById(projectId).select("clientStages customFields");
       if (project) {
@@ -285,9 +308,13 @@ export const deleteClient = async (req, res, next) => {
       return res.status(404).json({ success: false, message: "Client not found" });
     }
 
-    const isAdminOrManager = ["super_admin", "admin", "manager"].includes(req.user.role);
     const isCreator = client.createdBy && client.createdBy.toString() === req.user._id.toString();
-    if (!isAdminOrManager && !isCreator) {
+    let hasProjectAccess = false;
+    if (!isCreator && client.project) {
+      const parentProject = await Project.findById(client.project).select("createdBy projectManager teamMembers");
+      hasProjectAccess = canAccessProject(parentProject, req.user._id);
+    }
+    if (!isCreator && !hasProjectAccess) {
       return res.status(403).json({ success: false, message: "Not authorized to delete this client" });
     }
 

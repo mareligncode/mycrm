@@ -51,7 +51,7 @@ const customFieldSchema = new mongoose.Schema(
 
 const projectSchema = new mongoose.Schema({
   projectName: { type: String, required: true, trim: true },
-  projectCode: { type: String, required: true, unique: true, uppercase: true, trim: true },
+  projectCode: { type: String, required: true, uppercase: true, trim: true },
 
   client: {
     type: mongoose.Schema.Types.ObjectId,
@@ -125,6 +125,7 @@ const projectSchema = new mongoose.Schema({
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
 }, { timestamps: true });
 
+projectSchema.index({ createdBy: 1, projectCode: 1 }, { unique: true });
 projectSchema.index({ client: 1, status: 1 });
 projectSchema.index({ clients: 1, status: 1 });
 projectSchema.index({ projectManager: 1, deadline: 1 });
