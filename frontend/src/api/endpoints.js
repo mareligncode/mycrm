@@ -96,3 +96,16 @@ export const notificationsApi = {
 export const activitiesApi = {
   getAll: (params) => api.get('/activities', params),
 };
+
+export const superAdminApi = {
+  getOverview: () => api.get('/admin/overview'),
+  getUsers: () => api.get('/admin/users'),
+  updateUser: (id, data) => api.put(`/admin/users/${id}`, data),
+  deleteUser: (id) => api.delete(`/admin/users/${id}`),
+  getProjects: () => api.get('/admin/projects'),
+  deleteProject: (id) => api.delete(`/admin/projects/${id}`),
+  getClients: () => api.get('/admin/clients'),
+  deleteClient: (id) => api.delete(`/admin/clients/${id}`),
+  getInvitations: () => api.get('/admin/invitations'),
+  revokeInvitation: (id) => api.put(`/admin/invitations/${id}/revoke`),
+};

@@ -18,11 +18,16 @@ import { Projects } from './pages/Projects/Projects';
 import { Invitations } from './pages/Invitations/Invitations';
 import { Notifications } from './pages/Notifications/Notifications';
 import { Profile } from './pages/Profile/Profile';
+import { SuperAdminManage } from './pages/Admin/SuperAdminManage';
+
+const ADMIN_PATH = '/marelign/admin/manage';
+const isAdminPathActive = () => window.location.pathname.replace(/\/+$/, '') === ADMIN_PATH;
 
 function MainApp() {
-  const { isAuthenticated, loading } = useAuth();
+  const { isAuthenticated, loading, user } = useAuth();
   const { t, toggleLang } = useLanguage();
 
+  const [isAdminRoute, setIsAdminRoute] = useState(isAdminPathActive);
   const [activePage, setActivePage] = useState('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -36,7 +41,13 @@ function MainApp() {
   const [openNewProjectModal, setOpenNewProjectModal] = useState(false);
   const [selectedProjectId, setSelectedProjectId] = useState(null);
 
-  // Global Ctrl+K / Cmd+K shortcut
+  // Global Ctrl+K / Cmd+K shortcut + browser back/forward sync
+  useEffect(() => {
+    const onPopState = () => setIsAdminRoute(isAdminPathActive());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   useEffect(() => {
     if (!isAuthenticated) return undefined;
     const handleKeyDown = (e) => {
@@ -92,6 +103,50 @@ function MainApp() {
       <Login
         onSwitchToRegister={() => setAuthView('register')}
         onSwitchToAcceptInvite={() => setAuthView('invite')}
+      />
+    );
+  }
+
+  // Hidden Super Admin Route: /marelign/admin/manage
+  if (isAdminRoute) {
+    if (user?.role !== 'super_admin') {
+      return (
+        <div
+          style={{
+            minHeight: '100vh',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: 'var(--bg-app)',
+            padding: '1.5rem',
+          }}
+        >
+          <div className="crm-card" style={{ maxWidth: '420px', width: '100%', padding: '2rem', textAlign: 'center' }}>
+            <h2 style={{ margin: '0 0 0.5rem 0', fontSize: '1.25rem' }}>403 — Access Restricted</h2>
+            <p style={{ margin: '0 0 1.25rem 0', fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+              Super Admin privileges are required to access this management console.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                window.history.pushState({}, '', '/');
+                setIsAdminRoute(false);
+              }}
+              className="crm-btn crm-btn-primary"
+            >
+              Return to Workspace
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <SuperAdminManage
+        onExit={() => {
+          window.history.pushState({}, '', '/');
+          setIsAdminRoute(false);
+        }}
       />
     );
   }

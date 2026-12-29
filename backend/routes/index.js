@@ -10,6 +10,7 @@ import activityRoutes from "./activityRoutes.js";
 import notificationRoutes from "./notificationRoutes.js";
 import telegramRoutes from "./telegramRoutes.js";
 import dashboardRoutes from "./dashboardRoutes.js";
+import adminRoutes from "./adminRoutes.js";
 
 const router = express.Router();
 
@@ -24,5 +25,6 @@ router.use("/activities", activityRoutes);
 router.use("/notifications", notificationRoutes);
 router.use("/telegram", telegramRoutes);
 router.use("/dashboard", dashboardRoutes);
+router.use("/admin", adminRoutes);
 
 export default router;
